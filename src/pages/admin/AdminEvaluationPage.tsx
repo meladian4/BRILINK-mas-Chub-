@@ -47,7 +47,7 @@ function computePresetDates(mode: Exclude<EvalMode, 'custom'>, todayISO: string)
     return {
       curStart: todayISO,
       curEnd: todayISO,
-      prevStart: prevMonthEnd,
+      prevStart: prevMonthStart,
       prevEnd: prevMonthEnd,
     };
   }
@@ -258,7 +258,7 @@ export function AdminEvaluationPage() {
             {([
               { id: 'vs_last_month', label: 'Bulan Ini vs Akhir Bulan Lalu' },
               { id: 'mtd', label: `Tgl 1–${dayNum} Ini vs 1–${dayNum} Lalu` },
-              { id: 'today_vs_month_end', label: 'Hari Ini vs Akhir Bulan Kemarin' },
+              { id: 'today_vs_month_end', label: 'Hari Ini vs Total Bulan Kemarin' },
               { id: 'custom', label: 'Custom Tanggal' },
             ] as const).map((item) => (
               <button
