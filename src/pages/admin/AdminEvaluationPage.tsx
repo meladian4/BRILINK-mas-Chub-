@@ -257,7 +257,7 @@ export function AdminEvaluationPage() {
           <div className="flex flex-wrap gap-1.5">
             {([
               { id: 'vs_last_month', label: 'Bulan Ini vs Akhir Bulan Lalu' },
-              { id: 'same_day', label: `Tgl ${dayNum} Ini vs Tgl ${dayNum} Lalu` },
+              { id: 'mtd', label: `Tgl 1–${dayNum} Ini vs 1–${dayNum} Lalu` },
               { id: 'today_vs_month_end', label: 'Hari Ini vs Akhir Bulan Kemarin' },
               { id: 'custom', label: 'Custom Tanggal' },
             ] as const).map((item) => (
