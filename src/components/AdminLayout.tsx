@@ -70,11 +70,15 @@ export function AdminLayout({
     <div className="flex h-full flex-col bg-[#102A56] text-slate-100">
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-sm font-extrabold tracking-tight text-white shadow-sm">
-            BL
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200/80 bg-gradient-to-br from-slate-50 via-slate-200/70 to-slate-300/80 p-1 shadow-sm">
+            <img
+              src="/bigbook-logo.png"
+              alt="BigBook"
+              className="h-full w-full object-contain mix-blend-multiply"
+            />
           </div>
           <div>
-            <div className="text-sm font-extrabold tracking-tight text-white">BRILink Pusat</div>
+            <div className="text-sm font-extrabold tracking-tight text-white">BigBook Pusat</div>
             <div className="mt-0.5 flex items-center gap-1 text-xs text-blue-200/90">
               <Building2 className="h-3 w-3" /> 8 Cabang Terkelola
             </div>

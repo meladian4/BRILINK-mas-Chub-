@@ -95,8 +95,12 @@ export function EmployeeLayout({ title, children }: EmployeeLayoutProps) {
                 <ArrowLeft className="h-5 w-5" />
               </Link>
             ) : (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-sm font-extrabold tracking-tight text-white">
-                BL
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200/80 bg-gradient-to-br from-slate-50 via-slate-200/70 to-slate-300/80 p-1 shadow-sm">
+                <img
+                  src="/bigbook-logo.png"
+                  alt="BigBook"
+                  className="h-full w-full object-contain mix-blend-multiply"
+                />
               </div>
             )}
             <div className="min-w-0">
