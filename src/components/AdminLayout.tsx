@@ -8,7 +8,6 @@ import {
   Users,
   Bell,
   FileSpreadsheet,
-  ShieldCheck,
   Settings,
   LogOut,
   Menu,
@@ -26,7 +25,8 @@ const navItems = [
   { to: '/admin/reports', label: 'Laporan & Ekspor', icon: FileSpreadsheet },
   { to: '/admin/employees', label: 'Akun Karyawan (17)', icon: Users },
   { to: '/admin/notifications', label: 'Notifikasi Penting', icon: Bell, badge: true },
-  { to: '/admin/audit', label: 'Log Audit', icon: ShieldCheck },
+  // Hidden per request: Log Audit menu
+  // { to: '/admin/audit', label: 'Log Audit', icon: ShieldCheck },
   { to: '/admin/settings', label: 'Konfigurasi & Monitor', icon: Settings },
 ];
 
