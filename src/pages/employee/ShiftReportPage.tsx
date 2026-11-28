@@ -1,0 +1,1401 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ClipboardCheck, LockOpen, History, AlertTriangle, Receipt, Plus, FileDown } from 'lucide-react';
+import { EmployeeLayout } from '../../components/EmployeeLayout';
+import { CurrencyInput } from '../../components/CurrencyInput';
+import { AlertBanner } from '../../components/AlertBanner';
+import { StatusBadge } from '../../components/StatusBadge';
+import { ShiftGateBanner } from '../../components/ShiftGateBanner';
+import {
+  DateRangeFilter,
+  createInitialDateFilter,
+  resolveDateRange,
+  type DateFilterState,
+} from '../../components/DateRangeFilter';
+import { useShiftGate } from '../../hooks/useShiftGate';
+import { OptionalAppBalancesInput } from '../../components/OptionalAppBalancesInput';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
+import { useOnline } from '../../contexts/OnlineContext';
+import {
+  formatIDR,
+  formatDateTimeID,
+  jakartaCurrentMonth,
+  getMonthDateRange,
+} from '../../lib/format';
+import { calculateBalanceTotal } from '../../lib/finance';
+import { exportCloseShiftPDF, exportToPDF, type PDFKeyValueRow } from '../../lib/exportReports';
+import type {
+  Expense,
+  FeeSource,
+  OperationalCheckStatus,
+  OptionalAppBalance,
+  Shift,
+  ShiftBalance,
+  ShiftHandover,
+  ShiftReconciliation,
+  ShiftType,
+} from '../../types/database';
+
+interface MonthlyAccountFee {
+  employee_id: string;
+  username: string;
+  full_name: string;
+  default_shift: string | null;
+  tx_count: number;
+  total_brilink_fee: number;
+}
+
+interface BranchMonthlyFeeSummary {
+  branch_id: string;
+  year_month: string;
+  branch_total_fee: number;
+  branch_total_fee_bri: number;
+  branch_grand_total_fee: number;
+  accounts: MonthlyAccountFee[];
+}
+
+export function ShiftReportPage() {
+  const { profile } = useAuth();
+  const { isOnline } = useOnline();
+  const gate = useShiftGate();
+
+  const [tab, setTab] = useState<'active' | 'history'>('active');
+  const [openShift, setOpenShift] = useState<Shift | null>(null);
+  const [recon, setRecon] = useState<ShiftReconciliation | null>(null);
+  const [shiftExpenses, setShiftExpenses] = useState<Expense[]>([]);
+  const [monthlyFeeSummary, setMonthlyFeeSummary] = useState<BranchMonthlyFeeSummary | null>(null);
+  const [feeSources, setFeeSources] = useState<FeeSource[]>([]);
+  const [history, setHistory] = useState<Shift[]>([]);
+  const [historyDateFilter, setHistoryDateFilter] = useState<DateFilterState>(() => ({
+    ...createInitialDateFilter(),
+    mode: 'MONTHLY',
+  }));
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [exportingTxPdf, setExportingTxPdf] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  // Open Shift form
+  const [shiftType, setShiftType] = useState<ShiftType>(profile?.default_shift || 'MORNING');
+  const [openAtm, setOpenAtm] = useState(0);
+  const [openCash, setOpenCash] = useState(0);
+  const [openApps, setOpenApps] = useState<OptionalAppBalance[]>([]);
+  const [openAppsFromPrev, setOpenAppsFromPrev] = useState(false);
+  const [prefillSource, setPrefillSource] = useState<string | null>(null);
+  const [savedBranchAppNames, setSavedBranchAppNames] = useState<string[]>([]);
+  const [openNotes, setOpenNotes] = useState('');
+
+  // Close Shift form
+  const [closeAtm, setCloseAtm] = useState(0);
+  const [closeCash, setCloseCash] = useState(0);
+  const [closeApps, setCloseApps] = useState<OptionalAppBalance[]>([]);
+  const [surplusType, setSurplusType] = useState<'SURPLUS' | 'MINUS'>('SURPLUS');
+  const [surplusAmount, setSurplusAmount] = useState(0);
+  const [surplusRemark, setSurplusRemark] = useState('');
+  const [showSurplusPanel, setShowSurplusPanel] = useState(false);
+  const [discrepancyReason, setDiscrepancyReason] = useState('');
+  const [feeAmounts, setFeeAmounts] = useState<Record<string, number>>({});
+  const [edcStatus, setEdcStatus] = useState<OperationalCheckStatus>('NORMAL');
+  const [edcNotes, setEdcNotes] = useState('');
+  const [cctvStatus, setCctvStatus] = useState<OperationalCheckStatus>('NORMAL');
+  const [cctvNotes, setCctvNotes] = useState('');
+  const [flipStatus, setFlipStatus] = useState<OperationalCheckStatus>('NORMAL');
+  const [flipNotes, setFlipNotes] = useState('');
+  const [envStatus, setEnvStatus] = useState<OperationalCheckStatus>('NORMAL');
+  const [envNotes, setEnvNotes] = useState('');
+  const [closeNotes, setCloseNotes] = useState('');
+
+  const loadData = useCallback(async () => {
+    if (!profile?.branch_id) return;
+    setLoading(true);
+
+    const [{ data: sh }, { data: fs }, { data: hist }, { data: ho }] = await Promise.all([
+      supabase
+        .from('shifts')
+        .select('*, employee:user_profiles(full_name, username), shift_balances(*)')
+        .eq('branch_id', profile.branch_id)
+        .eq('status', 'OPEN')
+        .maybeSingle(),
+      supabase
+        .from('fee_sources')
+        .select('*')
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('shifts')
+        .select('*, employee:user_profiles(full_name, username), shift_reports(*), shift_balances(*), operational_checks(*)')
+        .eq('branch_id', profile.branch_id)
+        .order('opened_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('shift_handover')
+        .select('*')
+        .eq('branch_id', profile.branch_id)
+        .order('handed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    const currentOpen = (sh as Shift) || null;
+    const histList = (hist as Shift[]) || [];
+    const latestHandover = (ho as ShiftHandover) || null;
+    setOpenShift(currentOpen);
+    setFeeSources((fs as FeeSource[]) || []);
+    setHistory(histList);
+
+    // Collect all unique optional app names previously used by this branch
+    // and find the most recent balance snapshot for auto-filling the next shift
+    const uniqueNamesMap = new Map<string, string>();
+    let latestSnapshot: ShiftBalance | null = null;
+    for (const shiftItem of histList) {
+      const balances = (shiftItem.shift_balances as ShiftBalance[] | undefined) || [];
+      const orderedBals = [
+        ...balances.filter((b) => b.snapshot_type === 'CLOSING'),
+        ...balances.filter((b) => b.snapshot_type === 'OPENING'),
+      ];
+      for (const bal of orderedBals) {
+        if (!latestSnapshot) {
+          latestSnapshot = bal;
+        }
+        if (Array.isArray(bal.app_balances) && bal.app_balances.length > 0) {
+          for (const a of bal.app_balances) {
+            const clean = a.name?.trim();
+            if (clean && !uniqueNamesMap.has(clean.toLowerCase())) {
+              uniqueNamesMap.set(clean.toLowerCase(), clean);
+            }
+          }
+        }
+      }
+    }
+    setSavedBranchAppNames(Array.from(uniqueNamesMap.values()));
+
+    if (currentOpen) {
+      setOpenAppsFromPrev(false);
+      setPrefillSource(null);
+      // Pre-fill closeApps from opening shift balances if present
+      const openingBal = (currentOpen.shift_balances as ShiftBalance[] | undefined)?.find(
+        (b) => b.snapshot_type === 'OPENING'
+      );
+      if (openingBal?.app_balances && Array.isArray(openingBal.app_balances) && openingBal.app_balances.length > 0) {
+        setCloseApps(openingBal.app_balances.map((a) => ({ ...a, amount: 0 })));
+      } else if (Number(openingBal?.amanah_bklpk) > 0) {
+        setCloseApps([{ id: 'amanah', name: 'Amanah / BKLPK', amount: 0 }]);
+      }
+
+      const { startDate, endDate } = getMonthDateRange(jakartaCurrentMonth());
+      const [{ data: reconData }, { data: expData }, { data: monthlyFeeData }] = await Promise.all([
+        supabase.rpc('rpc_get_shift_reconciliation', {
+          p_shift_id: currentOpen.id,
+        }),
+        supabase
+          .from('expenses')
+          .select('*, category:expense_categories(name), employee:user_profiles(full_name)')
+          .eq('branch_id', profile.branch_id)
+          .gte('expense_date', startDate)
+          .lte('expense_date', endDate)
+          .order('expense_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabase.rpc('rpc_get_branch_monthly_fee_by_account', {}),
+      ]);
+      setRecon((reconData as ShiftReconciliation) || null);
+      setShiftExpenses((expData as Expense[]) || []);
+      setMonthlyFeeSummary((monthlyFeeData as BranchMonthlyFeeSummary) || null);
+    } else {
+      setRecon(null);
+      setShiftExpenses([]);
+
+      // Auto-populate opening balances (ATM, Cash, Optional Apps) from previous shift / handover
+      if (latestHandover) {
+        const isConfirmed = latestHandover.status === 'CONFIRMED';
+        const prevAtm = Number(
+          isConfirmed
+            ? (latestHandover.received_atm_puput ?? latestHandover.handed_atm_puput ?? 0)
+            : (latestHandover.handed_atm_puput ?? 0)
+        );
+        const prevCash = Number(
+          isConfirmed
+            ? (latestHandover.received_cash ?? latestHandover.handed_cash ?? 0)
+            : (latestHandover.handed_cash ?? 0)
+        );
+        const rawApps =
+          isConfirmed && Array.isArray(latestHandover.received_app_balances) && latestHandover.received_app_balances.length > 0
+            ? latestHandover.received_app_balances
+            : Array.isArray(latestHandover.handed_app_balances) && latestHandover.handed_app_balances.length > 0
+              ? latestHandover.handed_app_balances
+              : [];
+        const fallbackAppTotal = Number(
+          isConfirmed
+            ? (latestHandover.received_amanah_bklpk ?? latestHandover.handed_amanah_bklpk ?? 0)
+            : (latestHandover.handed_amanah_bklpk ?? 0)
+        );
+
+        const mappedApps: OptionalAppBalance[] =
+          rawApps.length > 0
+            ? rawApps
+                .filter((a) => a.name && a.name.trim() !== '')
+                .map((a, idx) => ({
+                  id: `prev_${idx}_${a.name.toLowerCase().replace(/\s+/g, '_')}`,
+                  name: a.name.trim(),
+                  amount: Number(a.amount || 0),
+                }))
+            : fallbackAppTotal > 0
+              ? [{ id: 'prev_amanah', name: 'Amanah / BKLPK', amount: fallbackAppTotal }]
+              : [];
+
+        setOpenAtm(prevAtm);
+        setOpenCash(prevCash);
+        setOpenApps(mappedApps);
+        setOpenAppsFromPrev(mappedApps.length > 0);
+        setPrefillSource(isConfirmed ? 'serah terima shift sebelumnya' : 'saldo tutup shift sebelumnya');
+      } else if (latestSnapshot) {
+        const prevAtm = Number(latestSnapshot.atm_puput ?? 0);
+        const prevCash = Number(latestSnapshot.cash ?? 0);
+        const rawApps = Array.isArray(latestSnapshot.app_balances) ? latestSnapshot.app_balances : [];
+        const mappedApps: OptionalAppBalance[] =
+          rawApps.length > 0
+            ? rawApps
+                .filter((a) => a.name && a.name.trim() !== '')
+                .map((a, idx) => ({
+                  id: `prev_${idx}_${a.name.toLowerCase().replace(/\s+/g, '_')}`,
+                  name: a.name.trim(),
+                  amount: Number(a.amount || 0),
+                }))
+            : Number(latestSnapshot.amanah_bklpk ?? 0) > 0
+              ? [{ id: 'prev_amanah', name: 'Amanah / BKLPK', amount: Number(latestSnapshot.amanah_bklpk) }]
+              : [];
+
+        setOpenAtm(prevAtm);
+        setOpenCash(prevCash);
+        setOpenApps(mappedApps);
+        setOpenAppsFromPrev(mappedApps.length > 0);
+        setPrefillSource('saldo shift sebelumnya');
+      } else {
+        setOpenAtm(0);
+        setOpenCash(0);
+        setOpenApps([]);
+        setOpenAppsFromPrev(false);
+        setPrefillSource(null);
+      }
+    }
+    setLoading(false);
+  }, [profile?.branch_id]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const openAppTotal = openApps.reduce((acc, a) => acc + (Number(a.amount) || 0), 0);
+  const openTotal = calculateBalanceTotal({
+    atmPuput: openAtm,
+    cash: openCash,
+    optionalAppTotal: openAppTotal,
+  });
+
+  const surplusShortage =
+    surplusAmount === 0
+      ? 0
+      : surplusType === 'MINUS'
+        ? -Math.abs(surplusAmount)
+        : Math.abs(surplusAmount);
+
+  const closeAppTotal = closeApps.reduce((acc, a) => acc + (Number(a.amount) || 0), 0);
+  const closeTotals = calculateBalanceTotal({
+    atmPuput: closeAtm,
+    cash: closeCash,
+    optionalAppTotal: closeAppTotal,
+    surplusShortage,
+  });
+
+  const feeBriSource = feeSources.find((fs) => fs.code === 'FEE_BRI');
+  const feeBriAmount = feeBriSource ? (feeAmounts[feeBriSource.id] || 0) : 0;
+  const expectedClosingWithFeeBri = (recon?.expected_closing_balance ?? 0) + feeBriAmount;
+  const discrepancy = recon ? closeTotals.totalBalance - expectedClosingWithFeeBri : 0;
+
+  const handleExportTransactionPDF = async () => {
+    if (!openShift) return;
+    setExportingTxPdf(true);
+    const { data, error } = await supabase
+      .from('brilink_transactions')
+      .select('*, transaction_type:brilink_transaction_types(name)')
+      .eq('shift_id', openShift.id)
+      .order('transaction_at', { ascending: false });
+
+    setExportingTxPdf(false);
+    if (error) {
+      setFeedback({ type: 'error', msg: `Gagal memuat transaksi BRILink: ${error.message}` });
+      return;
+    }
+
+    const list = (data as Array<{
+      transaction_at: string;
+      reference_number: string | null;
+      nominal: number;
+      customer_fee: number;
+      external_fee: number;
+      net_fee: number;
+      status: string;
+      transaction_type?: { name: string } | null;
+    }>) || [];
+
+    const successList = list.filter((tx) => tx.status === 'SUCCESS');
+    const totalNominal = successList.reduce((sum, tx) => sum + Number(tx.nominal || 0), 0);
+    const totalNetFee = successList.reduce((sum, tx) => sum + Number(tx.net_fee || 0), 0);
+
+    const rows: (string | number)[][] =
+      list.length > 0
+        ? [
+            ...list.map((tx) => [
+              formatDateTimeID(tx.transaction_at),
+              tx.transaction_type?.name || '-',
+              tx.reference_number || '-',
+              formatIDR(tx.nominal),
+              formatIDR(tx.customer_fee),
+              formatIDR(tx.external_fee),
+              formatIDR(tx.net_fee),
+              tx.status,
+            ]),
+            [
+              'TOTAL (BERHASIL)',
+              `${successList.length} trx`,
+              '-',
+              formatIDR(totalNominal),
+              '-',
+              '-',
+              formatIDR(totalNetFee),
+              '-',
+            ],
+          ]
+        : [['Belum ada transaksi BRILink pada shift ini', '-', '-', '-', '-', '-', '-', '-']];
+
+    const branchName = profile?.branch?.name || 'Outlet BRILink';
+    const adminName = openShift.employee?.full_name || profile?.full_name || 'Admin';
+    const ym = monthlyFeeSummary?.year_month || jakartaCurrentMonth();
+
+    exportToPDF({
+      title: `LAPORAN TRANSAKSI BRILINK — ${branchName}`,
+      subtitle: `Admin: ${adminName} • Dibuka: ${formatDateTimeID(openShift.opened_at)}`,
+      filename: `laporan-transaksi-brilink-${ym}-${openShift.shift_type.toLowerCase()}`,
+      headers: ['Waktu', 'Layanan', 'No. Ref', 'Nominal', 'Admin', 'Pot. Bank', 'Fee Bersih', 'Status'],
+      rows,
+    });
+  };
+
+  const handleExportCloseShiftPDF = () => {
+    if (!openShift) return;
+    if (closeAtm <= 0 && closeCash <= 0 && closeAppTotal <= 0) {
+      const warningMsg =
+        'Peringatan Keamanan: Nominal pada "1. Modal akhir" belum diisi. Harap lengkapi nominal Modal akhir terlebih dahulu sebelum mencetak PDF Laporan Shift.';
+      setFeedback({ type: 'error', msg: warningMsg });
+      window.alert(`⚠️ ${warningMsg}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (discrepancy !== 0 && !discrepancyReason.trim()) {
+      const discrepancyMsg = `Peringatan Keamanan: Terdeteksi Selisih Saldo (${discrepancy > 0 ? '+' : ''}${formatIDR(discrepancy)}). Penjelasan selisih wajib diisi terlebih dahulu sebelum mencetak PDF Laporan Shift.`;
+      setFeedback({ type: 'error', msg: discrepancyMsg });
+      window.alert(`⚠️ ${discrepancyMsg}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const ym = monthlyFeeSummary?.year_month || jakartaCurrentMonth();
+    const adminName = openShift.employee?.full_name || profile?.full_name || 'Admin';
+    const branchName = profile?.branch?.name || 'Outlet BRILink';
+
+    const reconciliationRows: PDFKeyValueRow[] = recon
+      ? [
+          { label: 'Modal Awal', value: formatIDR(recon.opening_total_balance), tone: 'navy' },
+          {
+            label: `Arus Kas Bersih BRILink (${recon.total_brilink_tx_count} trx)`,
+            value: `+${formatIDR(recon.net_brilink_cash_flow)}`,
+            tone: 'emerald',
+          },
+          { label: 'Fee admin Shift ini', value: `+${formatIDR(recon.total_brilink_net_fee)}`, tone: 'blue' },
+          { label: 'Pengeluaran Operasional (Shift Ini)', value: `-${formatIDR(recon.total_expenses)}`, tone: 'red' },
+          ...(recon.resolved_adjustment_effect
+            ? [
+                {
+                  label: 'Penarikan Surplus / Tutup Minus',
+                  value: `${recon.resolved_adjustment_effect >= 0 ? '+' : ''}${formatIDR(recon.resolved_adjustment_effect)}`,
+                  tone: (recon.resolved_adjustment_effect >= 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+                },
+              ]
+            : []),
+          ...(feeBriAmount > 0
+            ? [{ label: 'Fee BRI', value: `+${formatIDR(feeBriAmount)}`, tone: 'blue' as const }]
+            : []),
+          {
+            label: 'Saldo Seharusnya (Expected)',
+            value: formatIDR(expectedClosingWithFeeBri),
+            tone: 'blue',
+            bold: true,
+            dividerBefore: true,
+          },
+        ]
+      : [];
+
+    const storeSummaryRows: PDFKeyValueRow[] = recon
+      ? [
+          { label: 'Penjualan Produk (Minuman/Aksesoris)', value: formatIDR(recon.total_product_sales), tone: 'emerald' },
+          {
+            label: 'Laba Kotor Toko (Shift Ini)',
+            value: formatIDR(recon.total_product_gross_profit ?? 0),
+            tone: 'emerald',
+            bold: true,
+          },
+          { label: 'Pembelian Stok Toko (Tunai)', value: formatIDR(recon.total_cash_purchases), tone: 'slate' },
+        ]
+      : [];
+
+    const closingBalanceRows: PDFKeyValueRow[] = [
+      { label: `ATM ${adminName} (Akhir)`, value: formatIDR(closeAtm), tone: 'navy' },
+      { label: 'Cash / Tunai (Akhir)', value: formatIDR(closeCash), tone: 'navy' },
+      ...closeApps
+        .filter((a) => a.name.trim() !== '')
+        .map((a) => ({ label: a.name, value: formatIDR(a.amount), tone: 'navy' as const })),
+      ...(surplusShortage !== 0
+        ? [
+            {
+              label: 'Surplus / Minus Tambahan',
+              value: `${surplusShortage >= 0 ? '+' : ''}${formatIDR(surplusShortage)}`,
+              tone: (surplusShortage >= 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+            },
+          ]
+        : []),
+      {
+        label: 'Total modal akhir',
+        value: formatIDR(closeTotals.totalBalance),
+        tone: 'navy',
+        bold: true,
+        dividerBefore: true,
+      },
+      { label: 'TOTAL MODAL DILAPORKAN', value: formatIDR(closeTotals.totalReportedBalance), tone: 'blue', bold: true },
+      ...(discrepancy !== 0
+        ? [
+            {
+              label: `Selisih Saldo${discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}`,
+              value: `${discrepancy > 0 ? '+' : ''}${formatIDR(discrepancy)}`,
+              tone: 'red' as const,
+              bold: true,
+            },
+          ]
+        : []),
+    ];
+
+    const totalExpensesMonth = shiftExpenses.reduce((sum, ex) => sum + Number(ex.amount || 0), 0);
+    const expenseRows: [string, string, string][] = shiftExpenses.map((ex) => [
+      ex.description,
+      `${ex.employee?.full_name || adminName} • ${ex.category?.name || 'Operasional'}`,
+      `-${formatIDR(ex.amount)}`,
+    ]);
+
+    const operationalChecks: [string, string, string][] = [
+      ['Mesin EDC', edcStatus === 'NORMAL' ? 'Normal' : 'Bermasalah', edcNotes.trim() || '-'],
+      ['CCTV', cctvStatus === 'NORMAL' ? 'Normal' : 'Bermasalah', cctvNotes.trim() || '-'],
+      ['Aplikasi Lain', flipStatus === 'NORMAL' ? 'Normal' : 'Bermasalah', flipNotes.trim() || '-'],
+      ['LINGKUNGAN OUTLET', envStatus === 'NORMAL' ? 'Normal' : 'Bermasalah', envNotes.trim() || '-'],
+    ];
+
+    const monthlyFeeAccounts: [string, string, string][] = (monthlyFeeSummary?.accounts || []).map((acc) => [
+      `${acc.full_name} (@${acc.username})`,
+      `${acc.tx_count} trx berhasil`,
+      `+${formatIDR(acc.total_brilink_fee)}`,
+    ]);
+
+    const totalFeeBriMonth = (monthlyFeeSummary?.branch_total_fee_bri || 0) + feeBriAmount;
+    const grandTotalFee = (monthlyFeeSummary?.branch_total_fee || 0) + totalFeeBriMonth;
+    const monthlyFeeSummaryRows: PDFKeyValueRow[] = monthlyFeeSummary
+      ? [
+          { label: 'Total Laba BRILink Outlet', value: `+${formatIDR(monthlyFeeSummary.branch_total_fee)}`, tone: 'navy' },
+          {
+            label: `Total fee BRI${feeBriAmount > 0 ? ' (+ input shift ini)' : ''}`,
+            value: `+${formatIDR(totalFeeBriMonth)}`,
+            tone: 'blue',
+          },
+          {
+            label: 'FEE FINAL OUTLET',
+            value: `+${formatIDR(grandTotalFee)}`,
+            tone: 'emerald',
+            bold: true,
+            dividerBefore: true,
+          },
+        ]
+      : [];
+
+    exportCloseShiftPDF({
+      branchName,
+      shiftLabel: 'Shift Aktif',
+      employeeName: adminName,
+      openedAt: formatDateTimeID(openShift.opened_at),
+      printedAt: formatDateTimeID(new Date().toISOString()),
+      yearMonth: ym,
+      reconciliationRows,
+      storeSummaryRows: [],
+      closingBalanceRows,
+      expenseTotalLabel: formatIDR(totalExpensesMonth),
+      expenseRows,
+      operationalChecks,
+      monthlyFeeAccounts,
+      monthlyFeeSummaryRows,
+      filename: `laporan-tutup-shift-${ym}-${openShift.shift_type.toLowerCase()}`,
+    });
+  };
+
+  const handleOpenShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) return;
+    setSubmitting(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_open_shift', {
+      p_shift_type: shiftType,
+      p_atm_puput: openAtm,
+      p_cash: openCash,
+      p_amanah_bklpk: openAppTotal,
+      p_notes: openNotes.trim(),
+      p_app_balances: openApps.filter((a) => a.name.trim() !== ''),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({ type: 'success', msg: 'Shift berhasil dibuka dan saldo awal tercatat.' });
+      setOpenAtm(0);
+      setOpenCash(0);
+      setOpenApps([]);
+      setOpenNotes('');
+      await loadData();
+    }
+    setSubmitting(false);
+  };
+
+  const handleCloseShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline || !openShift) return;
+    if (discrepancy !== 0 && !discrepancyReason.trim()) {
+      setFeedback({
+        type: 'error',
+        msg: `Terdapat selisih saldo ${formatIDR(discrepancy)}. Penjelasan selisih wajib diisi.`,
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    setFeedback(null);
+
+    const autoAdminFeeIds = new Set(
+      feeSources.filter((fs) => fs.code === 'FEE_PUPUT').map((fs) => fs.id)
+    );
+    const feeItems = Object.entries(feeAmounts)
+      .filter(([id, amt]) => amt !== 0 && !autoAdminFeeIds.has(id))
+      .map(([fee_source_id, amount]) => ({ fee_source_id, amount }));
+
+    const surplusRemarkPrefix =
+      surplusShortage !== 0 || surplusRemark.trim()
+        ? `[${surplusType === 'MINUS' ? 'Minus' : 'Surplus'} ${surplusShortage >= 0 ? '+' : ''}${formatIDR(surplusShortage)}${surplusRemark.trim() ? `: ${surplusRemark.trim()}` : ''}]`
+        : '';
+    const combinedCloseNotes = [surplusRemarkPrefix, closeNotes.trim()].filter(Boolean).join(' • ');
+
+    const { error } = await supabase.rpc('rpc_close_shift', {
+      p_shift_id: openShift.id,
+      p_atm_puput: closeAtm,
+      p_cash: closeCash,
+      p_amanah_bklpk: closeAppTotal,
+      p_surplus_shortage: surplusShortage,
+      p_discrepancy_reason: discrepancyReason.trim(),
+      p_edc_status: edcStatus,
+      p_edc_notes: edcNotes.trim(),
+      p_cctv_status: cctvStatus,
+      p_cctv_notes: cctvNotes.trim(),
+      p_flip_status: flipStatus,
+      p_flip_notes: flipNotes.trim(),
+      p_environment_status: envStatus,
+      p_environment_notes: envNotes.trim(),
+      p_fee_items: feeItems,
+      p_notes: combinedCloseNotes,
+      p_app_balances: closeApps.filter((a) => a.name.trim() !== ''),
+    });
+
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: 'Laporan tutup shift berhasil disimpan! Saldo otomatis diteruskan ke layar Serah Terima Shift.',
+      });
+      setCloseAtm(0);
+      setCloseCash(0);
+      setCloseApps([]);
+      setSurplusType('SURPLUS');
+      setSurplusAmount(0);
+      setSurplusRemark('');
+      setShowSurplusPanel(false);
+      setDiscrepancyReason('');
+      setFeeAmounts({});
+      setCloseNotes('');
+      await loadData();
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <EmployeeLayout title="Laporan Shift & Saldo">
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-200/80 p-1">
+          <button
+            type="button"
+            onClick={() => setTab('active')}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold ${
+              tab === 'active' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            <ClipboardCheck className="h-4 w-4" /> Shift Aktif
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('history')}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold ${
+              tab === 'history' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            <History className="h-4 w-4" /> Riwayat Shift
+          </button>
+        </div>
+
+        {feedback && (
+          <AlertBanner
+            type={feedback.type}
+            message={feedback.msg}
+            onDismiss={() => setFeedback(null)}
+          />
+        )}
+
+        {loading ? (
+          <div className="py-10 text-center text-sm text-slate-500">Memuat data shift...</div>
+        ) : tab === 'active' ? (
+          !openShift ? (
+            /* OPEN SHIFT FORM */
+            <form
+              onSubmit={handleOpenShift}
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <LockOpen className="h-5 w-5 text-blue-600" /> Buka Shift Baru
+              </div>
+              {gate.hasPendingHandover && <ShiftGateBanner gate={gate} />}
+
+              {prefillSource && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+                  Nominal saldo awal otomatis diisi dari <strong>{prefillSource}</strong>. Periksa kembali fisik uang & saldo sebelum membuka shift.
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Saldo Utama (Wajib)
+                </div>
+                <CurrencyInput
+                  label={`Saldo ATM ${profile?.full_name || 'Admin'} (Awal)`}
+                  value={openAtm}
+                  onChange={setOpenAtm}
+                  required
+                />
+                <CurrencyInput label="Saldo Cash / Tunai (Awal)" value={openCash} onChange={setOpenCash} required />
+              </div>
+
+              <OptionalAppBalancesInput
+                apps={openApps}
+                onChange={(next) => {
+                  setOpenApps(next);
+                  setOpenAppsFromPrev(false);
+                }}
+                savedAppNames={savedBranchAppNames}
+                isFromPreviousShift={openAppsFromPrev}
+                title="Aplikasi Opsional / Tambahan"
+              />
+
+              <div className="flex items-center justify-between rounded-2xl bg-[#102A56] p-4 text-white">
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-200">
+                  TOTAL SALDO AWAL
+                </span>
+                <span className="text-2xl font-extrabold tabular-nums text-white">
+                  {formatIDR(openTotal.totalBalance)}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-sm font-medium text-slate-700">Catatan Pembukaan (Opsional)</label>
+                <input
+                  type="text"
+                  value={openNotes}
+                  onChange={(e) => setOpenNotes(e.target.value)}
+                  placeholder="Catatan kondisi awal shift..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting || !isOnline || gate.hasPendingHandover}
+                className="w-full rounded-xl bg-blue-600 py-3.5 text-base font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {submitting ? 'Membuka Shift...' : 'Buka Shift & Simpan Saldo Awal'}
+              </button>
+            </form>
+          ) : (
+            /* CLOSE SHIFT FORM */
+            <form onSubmit={handleCloseShift} className="space-y-5">
+              {/* Live Reconciliation Summary */}
+              {recon && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <div className="text-base font-bold text-slate-900">
+                        Shift Sedang Aktif
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        Dibuka: {formatDateTimeID(openShift.opened_at)} oleh {openShift.employee?.full_name}
+                      </div>
+                    </div>
+                    <StatusBadge status="OPEN" />
+                  </div>
+
+                  <div className="space-y-1.5 rounded-xl bg-slate-50 p-3.5 text-sm">
+                    <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-[#102A56]">
+                      Rekonsiliasi Saldo BRILink
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Modal Awal</span>
+                      <span className="font-semibold tabular-nums">{formatIDR(recon.opening_total_balance)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">
+                        Arus Kas Bersih BRILink ({recon.total_brilink_tx_count} trx)
+                      </span>
+                      <span className="font-semibold tabular-nums text-emerald-700">
+                        +{formatIDR(recon.net_brilink_cash_flow)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">
+                        Fee admin Shift ini
+                      </span>
+                      <span className="font-bold tabular-nums text-[#2563EB]">
+                        +{formatIDR(recon.total_brilink_net_fee)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Pengeluaran Operasional (Shift Ini)</span>
+                      <span className="font-semibold tabular-nums text-red-700">
+                        -{formatIDR(recon.total_expenses)}
+                      </span>
+                    </div>
+                    {Boolean(recon.resolved_adjustment_effect) && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Penarikan Surplus / Tutup Minus</span>
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            (recon.resolved_adjustment_effect ?? 0) >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {(recon.resolved_adjustment_effect ?? 0) >= 0 ? '+' : ''}
+                          {formatIDR(recon.resolved_adjustment_effect ?? 0)}
+                        </span>
+                      </div>
+                    )}
+                    {feeBriAmount > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Tambahan Fee BRI (Manual)</span>
+                        <span className="font-bold tabular-nums text-[#2563EB]">
+                          +{formatIDR(feeBriAmount)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base font-bold">
+                      <span className="text-[#102A56]">Saldo Seharusnya (Expected)</span>
+                      <span className="tabular-nums text-[#2563EB]">
+                        {formatIDR(expectedClosingWithFeeBri)}
+                      </span>
+                    </div>
+
+                    {feeBriSource && (
+                      <div className="mt-3 border-t border-slate-200 pt-3">
+                        <CurrencyInput
+                          label="Fee BRI (Isi Manual)"
+                          value={feeAmounts[feeBriSource.id] || 0}
+                          onChange={(val) =>
+                            setFeeAmounts((prev) => ({ ...prev, [feeBriSource.id]: val }))
+                          }
+                          helperText="Otomatis menambah Saldo Seharusnya (Expected) & tercatat ke Fee BRI"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Itemized Expenses Recorded During This Shift */}
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#102A56]">
+                        <Receipt className="h-3.5 w-3.5 text-[#DC2626]" />
+                        Rincian Pengeluaran Shift Ini ({shiftExpenses.length})
+                      </span>
+                      <Link
+                        to="/employee/expenses"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#DC2626]/10 px-2.5 py-1 text-[11px] font-bold text-[#DC2626] hover:bg-[#DC2626]/20"
+                      >
+                        <Plus className="h-3 w-3" /> Catat Pengeluaran
+                      </Link>
+                    </div>
+                    {shiftExpenses.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        Belum ada pengeluaran operasional yang dicatat pada shift ini.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 text-xs">
+                        {shiftExpenses.map((ex) => (
+                          <div key={ex.id} className="flex items-center justify-between py-2">
+                            <div>
+                              <div className="font-semibold text-[#102A56]">{ex.description}</div>
+                              <div className="text-[11px] text-slate-500">{ex.category?.name}</div>
+                            </div>
+                            <span className="font-bold tabular-nums text-[#DC2626]">
+                              -{formatIDR(ex.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Actual Closing Balances */}
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="text-base font-bold text-slate-900">1. Modal akhir</h3>
+                <div className="space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Saldo Utama (Wajib)
+                  </div>
+                  <CurrencyInput
+                    label={`ATM ${openShift?.employee?.full_name || profile?.full_name || 'Admin'} (Akhir)`}
+                    value={closeAtm}
+                    onChange={setCloseAtm}
+                    required
+                  />
+                  <CurrencyInput label="Cash / Tunai (Akhir)" value={closeCash} onChange={setCloseCash} required />
+                </div>
+
+                <OptionalAppBalancesInput
+                  apps={closeApps}
+                  onChange={setCloseApps}
+                  savedAppNames={savedBranchAppNames}
+                  title="Aplikasi Opsional / Tambahan (Akhir)"
+                />
+
+                {showSurplusPanel ? (
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900">
+                        Surplus / Minus Tambahan (Opsional)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {surplusAmount > 0 && (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                              surplusType === 'MINUS'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-emerald-100 text-emerald-700'
+                            }`}
+                          >
+                            {surplusType === 'MINUS' ? '-' : '+'}
+                            {formatIDR(surplusAmount)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowSurplusPanel(false)}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSurplusType('SURPLUS')}
+                        className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                          surplusType === 'SURPLUS'
+                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        + Surplus (Lebih)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSurplusType('MINUS')}
+                        className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                          surplusType === 'MINUS'
+                            ? 'border-red-600 bg-red-600 text-white shadow-xs'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        − Minus (Kurang)
+                      </button>
+                    </div>
+
+                    <CurrencyInput
+                      label={surplusType === 'MINUS' ? 'Nominal Minus (Kurang)' : 'Nominal Surplus (Lebih)'}
+                      value={surplusAmount}
+                      onChange={(v) => setSurplusAmount(Math.abs(v))}
+                    />
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Remark / Keterangan {surplusType === 'MINUS' ? 'Minus' : 'Surplus'} (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={surplusRemark}
+                        onChange={(e) => setSurplusRemark(e.target.value)}
+                        placeholder={
+                          surplusType === 'MINUS'
+                            ? 'Contoh: Kurang kembalian pelanggan / selisih pecahan...'
+                            : 'Contoh: Lebih uang kembalian / tips pelanggan...'
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowSurplusPanel(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Tambah Surplus / Minus Tambahan (Opsional)
+                    {surplusAmount > 0 && (
+                      <span
+                        className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          surplusType === 'MINUS'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {surplusType === 'MINUS' ? '-' : '+'}
+                        {formatIDR(surplusAmount)}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                <div className="space-y-1.5 rounded-xl bg-slate-100 p-3.5 text-sm">
+                  <div className="flex justify-between">
+                    <span className="font-medium text-slate-700">Total modal akhir</span>
+                    <span className="font-bold tabular-nums text-slate-900">
+                      {formatIDR(closeTotals.totalBalance)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="font-medium text-slate-700">TOTAL MODAL DILAPORKAN</span>
+                    <span className="font-bold tabular-nums text-blue-800">
+                      {formatIDR(closeTotals.totalReportedBalance)}
+                    </span>
+                  </div>
+                </div>
+
+                {discrepancy !== 0 && (
+                  <div className="space-y-2 rounded-xl border border-red-300 bg-red-50 p-4">
+                    <div className="flex items-center gap-2 text-sm font-bold text-red-800">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      Terdeteksi Selisih Saldo: {discrepancy > 0 ? '+' : ''}
+                      {formatIDR(discrepancy)}
+                    </div>
+                    <p className="text-xs text-red-700">
+                      Selisih akan dicatat permanen dan dikirim sebagai notifikasi ke Super Admin.
+                    </p>
+                    <textarea
+                      rows={2}
+                      required
+                      value={discrepancyReason}
+                      onChange={(e) => setDiscrepancyReason(e.target.value)}
+                      placeholder="WAJIB: Jelaskan penyebab selisih saldo..."
+                      className="w-full rounded-lg border border-red-300 bg-white p-2.5 text-sm"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Independent Fee Source Entries */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#102A56]">
+                    2. Catatan Akumulasi Fee per Sumber (Opsional)
+                  </h3>
+                  {recon && (
+                    <span className="rounded-lg bg-[#16A34A]/10 px-2.5 py-1 text-xs font-bold tabular-nums text-[#16A34A]">
+                      Fee Transaksi Shift: +{formatIDR(recon.total_brilink_net_fee)}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Fee transaksi BRILink sudah otomatis dan Fee BRI dicatat di box Rekonsiliasi Saldo BRILink. Gunakan kolom di bawah ini untuk Cashback BKLPK atau sumber lainnya.
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {feeSources
+                    .filter((fs) => fs.code !== 'FEE_BRI')
+                    .map((fs) => {
+                    if (fs.code === 'FEE_PUPUT') {
+                      const autoFee = recon?.total_brilink_net_fee ?? 0;
+                      return (
+                        <div key={fs.id} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-sm font-semibold text-[#102A56]">
+                              Fee {profile?.full_name || 'Admin'}
+                            </label>
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              Otomatis
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
+                            <span className="text-xs font-medium text-emerald-800">Rp</span>
+                            <span className="text-base font-extrabold tabular-nums text-[#102A56]">
+                              {formatIDR(autoFee).replace(/^Rp\s?/, '')}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Diambil otomatis dari keuntungan transaksi BRILink shift ini.
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <CurrencyInput
+                        key={fs.id}
+                        label={fs.name}
+                        value={feeAmounts[fs.id] || 0}
+                        onChange={(val) =>
+                          setFeeAmounts((prev) => ({ ...prev, [fs.id]: val }))
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Akumulasi Total Pengeluaran (Otomatis dari Akun Admin) */}
+              {(() => {
+                const totalShiftExpenses = shiftExpenses.reduce((sum, ex) => sum + Number(ex.amount || 0), 0);
+                const expensesByAdmin = shiftExpenses.reduce<
+                  Record<string, { adminName: string; total: number; items: Expense[] }>
+                >((acc, ex) => {
+                  const key = ex.employee_id || 'unknown';
+                  const adminName = ex.employee?.full_name || profile?.full_name || 'Admin';
+                  if (!acc[key]) {
+                    acc[key] = { adminName, total: 0, items: [] };
+                  }
+                  acc[key].total += Number(ex.amount || 0);
+                  acc[key].items.push(ex);
+                  return acc;
+                }, {});
+                const adminGroups = Object.values(expensesByAdmin);
+
+                return (
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-bold text-[#102A56]">
+                          3. Akumulasi Total Pengeluaran
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Diambil otomatis dari rekap bulanan pengeluaran cabang ({jakartaCurrentMonth()}).
+                        </p>
+                      </div>
+                      <Link
+                        to="/employee/expenses"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#DC2626]/10 px-2.5 py-1.5 text-xs font-bold text-[#DC2626] hover:bg-[#DC2626]/20"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Catat Pengeluaran
+                      </Link>
+                    </div>
+
+                    {/* Auto-accumulated Total Field */}
+                    <div className="space-y-1">
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Total Akumulasi Pengeluaran Bulan Ini ({jakartaCurrentMonth()})
+                      </label>
+                      <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50/70 px-4 py-3">
+                        <span className="text-xs font-semibold text-red-700">
+                          {shiftExpenses.length} transaksi pengeluaran tercatat
+                        </span>
+                        <span className="text-lg font-extrabold tabular-nums text-[#DC2626]">
+                          {formatIDR(totalShiftExpenses)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Detailed Breakdown per Admin Account */}
+                    {adminGroups.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3.5 text-center text-xs text-slate-500">
+                        Belum ada data pengeluaran dari akun{' '}
+                        <strong className="text-slate-700">{profile?.full_name || 'Admin'}</strong> pada shift ini.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {adminGroups.map((group) => (
+                          <div
+                            key={group.adminName}
+                            className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60"
+                          >
+                            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100/80 px-3.5 py-2 text-xs">
+                              <span className="font-bold text-[#102A56]">
+                                Akun: {group.adminName} ({group.items.length} item)
+                              </span>
+                              <span className="font-extrabold tabular-nums text-[#DC2626]">
+                                -{formatIDR(group.total)}
+                              </span>
+                            </div>
+                            <div className="divide-y divide-slate-200/70 bg-white px-3.5 text-xs">
+                              {group.items.map((ex) => (
+                                <div key={ex.id} className="flex items-center justify-between py-2.5">
+                                  <div className="min-w-0 pr-3">
+                                    <div className="font-semibold text-slate-800">{ex.description}</div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {ex.category?.name || 'Operasional'} • {formatDateTimeID(ex.created_at)}
+                                      {ex.notes ? ` • ${ex.notes}` : ''}
+                                    </div>
+                                  </div>
+                                  <span className="shrink-0 font-bold tabular-nums text-[#DC2626]">
+                                    -{formatIDR(ex.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Operational Checks */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="text-base font-bold text-slate-900">4. Pemeriksaan Operasional</h3>
+                {[
+                  { label: 'Mesin EDC', status: edcStatus, setStatus: setEdcStatus, notes: edcNotes, setNotes: setEdcNotes },
+                  { label: 'CCTV', status: cctvStatus, setStatus: setCctvStatus, notes: cctvNotes, setNotes: setCctvNotes },
+                  { label: 'Aplikasi Lain', status: flipStatus, setStatus: setFlipStatus, notes: flipNotes, setNotes: setFlipNotes },
+                  { label: 'LINGKUNGAN OUTLET', status: envStatus, setStatus: setEnvStatus, notes: envNotes, setNotes: setEnvNotes },
+                ].map((item) => (
+                  <div key={item.label} className="space-y-1.5 rounded-xl border border-slate-200 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-slate-800">{item.label}</span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => item.setStatus('NORMAL')}
+                          className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                            item.status === 'NORMAL'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          Normal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => item.setStatus('PROBLEM')}
+                          className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                            item.status === 'PROBLEM'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          Bermasalah
+                        </button>
+                      </div>
+                    </div>
+                    {item.status === 'PROBLEM' && (
+                      <input
+                        type="text"
+                        value={item.notes}
+                        onChange={(e) => item.setNotes(e.target.value)}
+                        placeholder={`Jelaskan kendala ${item.label}...`}
+                        className="w-full rounded-lg border border-red-300 px-3 py-2 text-xs"
+                        required
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* 5. AKUMULASI FEE BULANAN OUTLET (Laba BRILink per Akun Admin) */}
+              {monthlyFeeSummary && (
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold text-[#102A56]">
+                        5. AKUMULASI FEE BULANAN OUTLET ({monthlyFeeSummary.year_month})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Dihitung otomatis dari Laba BRILink masing-masing akun di {profile?.branch?.name || 'cabang ini'}.
+                      </p>
+                    </div>
+                    <span className="rounded-lg bg-[#2563EB]/10 px-3 py-1.5 text-xs font-extrabold tabular-nums text-[#2563EB]">
+                      Total Keseluruhan: {formatIDR(monthlyFeeSummary.branch_total_fee + (monthlyFeeSummary.branch_total_fee_bri || 0) + feeBriAmount)}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-[#F3F6FA]/70 px-3.5">
+                    {monthlyFeeSummary.accounts.map((acc) => (
+                      <div key={acc.employee_id} className="flex items-center justify-between py-3 text-sm">
+                        <div>
+                          <div className="font-bold text-[#102A56]">{acc.full_name}</div>
+                          <div className="text-xs text-slate-500">
+                            @{acc.username} • {acc.tx_count} trx berhasil
+                          </div>
+                        </div>
+                        <span className="text-base font-extrabold tabular-nums text-[#16A34A]">
+                          +{formatIDR(acc.total_brilink_fee)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Total Laba BRILink Outlet</span>
+                      <span className="font-bold tabular-nums text-[#102A56]">
+                        +{formatIDR(monthlyFeeSummary.branch_total_fee)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>
+                        Total fee BRI
+                        {feeBriAmount > 0 ? ' (+ input shift ini)' : ''}
+                      </span>
+                      <span className="font-bold tabular-nums text-[#2563EB]">
+                        +{formatIDR((monthlyFeeSummary.branch_total_fee_bri || 0) + feeBriAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-200 pt-2 font-extrabold text-[#102A56]">
+                      <span>FEE FINAL OUTLET</span>
+                      <span className="text-base tabular-nums text-[#16A34A]">
+                        +{formatIDR(monthlyFeeSummary.branch_total_fee + (monthlyFeeSummary.branch_total_fee_bri || 0) + feeBriAmount)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    disabled={exportingTxPdf}
+                    onClick={handleExportTransactionPDF}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#2563EB] bg-white py-4 text-base font-extrabold text-[#2563EB] shadow-sm transition hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    <FileDown className="h-5 w-5" />
+                    {exportingTxPdf ? 'Menyiapkan PDF...' : 'Cetak PDF Laporan Transaksi'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCloseShiftPDF}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#102A56] bg-white py-4 text-base font-extrabold text-[#102A56] shadow-sm transition hover:bg-slate-50"
+                  >
+                    <FileDown className="h-5 w-5" />
+                    Cetak PDF Laporan Shift
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting || !isOnline}
+                  className="w-full rounded-xl bg-[#102A56] py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-[#193B75] disabled:opacity-50"
+                >
+                  {submitting ? 'Menyimpan Laporan...' : 'Tutup Shift & Kirim ke Serah Terima'}
+                </button>
+              </div>
+            </form>
+          )
+        ) : (
+          /* SHIFT HISTORY */
+          (() => {
+            const range = resolveDateRange(historyDateFilter);
+            const filteredHistory = history.filter((s) => {
+              const d = s.shift_date || (s.opened_at || '').slice(0, 10);
+              return d >= range.startDate && d <= range.endDate;
+            });
+            return (
+              <div className="space-y-3">
+                <DateRangeFilter value={historyDateFilter} onChange={setHistoryDateFilter} />
+                {filteredHistory.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
+                    Belum ada riwayat shift pada periode {range.label}.
+                  </div>
+                ) : (
+                  filteredHistory.map((s) => {
+                const rep = s.shift_reports?.[0];
+                const closingBal = s.shift_balances?.find((b) => b.snapshot_type === 'CLOSING');
+                return (
+                  <div key={s.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">
+                          Shift — {s.shift_date}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {s.employee?.full_name} • Buka: {formatDateTimeID(s.opened_at)}
+                        </div>
+                      </div>
+                      <StatusBadge status={s.status} />
+                    </div>
+                    {rep && (
+                      <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F3F6FA] p-3 text-xs sm:grid-cols-5">
+                        <div>
+                          <div className="text-slate-500">Saldo Awal</div>
+                          <div className="font-bold tabular-nums text-[#102A56]">{formatIDR(rep.opening_total_balance)}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">Saldo Akhir</div>
+                          <div className="font-bold tabular-nums text-[#102A56]">{formatIDR(rep.actual_closing_balance)}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">Pengeluaran</div>
+                          <div className="font-bold tabular-nums text-[#DC2626]">{formatIDR(rep.total_expenses)}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">Selisih</div>
+                          <div className={`font-bold tabular-nums ${rep.discrepancy_amount !== 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+                            {formatIDR(rep.discrepancy_amount)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">Fee BRILink</div>
+                          <div className="font-bold tabular-nums text-[#2563EB]">{formatIDR(rep.total_brilink_net_fee)}</div>
+                        </div>
+                      </div>
+                    )}
+                    {closingBal && (
+                      <div className="mt-2 text-xs text-slate-600">
+                        ATM {s.employee?.full_name || 'Admin'}: {formatIDR(closingBal.atm_puput)} • Cash: {formatIDR(closingBal.cash)} • Aplikasi: {formatIDR(closingBal.amanah_bklpk)}
+                        {closingBal.app_balances && Array.isArray(closingBal.app_balances) && closingBal.app_balances.length > 0 && (
+                          <span className="text-slate-400"> ({closingBal.app_balances.map((a) => `${a.name}: ${formatIDR(a.amount)}`).join(', ')})</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+            );
+          })()
+        )}
+      </div>
+    </EmployeeLayout>
+  );
+}

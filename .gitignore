@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.pgdata/
+.env
+.env.local
+.env.seed
+.env.*.local
+*.log
+.DS_Store

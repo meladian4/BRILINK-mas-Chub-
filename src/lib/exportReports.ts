@@ -1,0 +1,420 @@
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+
+export interface ExportTablePayload {
+  title: string;
+  subtitle: string;
+  filename: string;
+  headers: string[];
+  rows: (string | number)[][];
+}
+
+export function exportToExcel(payload: ExportTablePayload) {
+  const wsData = [
+    [payload.title],
+    [payload.subtitle],
+    [],
+    payload.headers,
+    ...payload.rows,
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Laporan');
+  XLSX.writeFile(wb, `${payload.filename}.xlsx`);
+}
+
+export function exportToPDF(payload: ExportTablePayload) {
+  const doc = new jsPDF({
+    orientation: payload.headers.length > 6 ? 'landscape' : 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  doc.setFontSize(14);
+  doc.setTextColor(15, 41, 66);
+  doc.text(payload.title, 40, 42);
+
+  doc.setFontSize(9.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(payload.subtitle, 40, 58);
+
+  autoTable(doc, {
+    startY: 72,
+    head: [payload.headers],
+    body: payload.rows.map((r) => r.map((cell) => String(cell))),
+    styles: { fontSize: 8, cellPadding: 4 },
+    headStyles: { fillColor: [15, 41, 66], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 40, right: 40 },
+  });
+
+  doc.save(`${payload.filename}.pdf`);
+}
+
+export type PDFColorTone = 'navy' | 'blue' | 'emerald' | 'red' | 'slate';
+
+export interface PDFKeyValueRow {
+  label: string;
+  value: string;
+  tone?: PDFColorTone;
+  bold?: boolean;
+  dividerBefore?: boolean;
+}
+
+export interface CloseShiftPDFPayload {
+  branchName: string;
+  shiftLabel: string;
+  employeeName: string;
+  openedAt: string;
+  printedAt: string;
+  yearMonth: string;
+  reconciliationRows: PDFKeyValueRow[];
+  storeSummaryRows: PDFKeyValueRow[];
+  closingBalanceRows: PDFKeyValueRow[];
+  expenseTotalLabel: string;
+  expenseRows: [string, string, string][];
+  operationalChecks: [string, string, string][];
+  monthlyFeeAccounts: [string, string, string][];
+  monthlyFeeSummaryRows: PDFKeyValueRow[];
+  filename: string;
+}
+
+export function exportCloseShiftPDF(payload: CloseShiftPDFPayload) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 32;
+  const contentW = pageW - marginX * 2;
+  let y = 30;
+
+  const toneRGB = (tone?: PDFColorTone): [number, number, number] => {
+    switch (tone) {
+      case 'blue':
+        return [37, 99, 235];
+      case 'emerald':
+        return [22, 163, 74];
+      case 'red':
+        return [220, 38, 38];
+      case 'slate':
+        return [71, 85, 105];
+      case 'navy':
+      default:
+        return [16, 42, 86];
+    }
+  };
+
+  const ensureSpace = (neededH: number) => {
+    if (y + neededH > pageH - 30) {
+      doc.addPage();
+      y = 30;
+    }
+  };
+
+  const drawPill = (
+    text: string,
+    xRight: number,
+    yBaseline: number,
+    bg: [number, number, number],
+    fg: [number, number, number],
+    border?: [number, number, number]
+  ) => {
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    const tw = doc.getTextWidth(text);
+    const pw = tw + 14;
+    const ph = 14;
+    const px = xRight - pw;
+    const py = yBaseline - 10;
+    doc.setFillColor(...bg);
+    if (border) {
+      doc.setDrawColor(...border);
+      doc.setLineWidth(0.7);
+      doc.roundedRect(px, py, pw, ph, 4, 4, 'FD');
+    } else {
+      doc.roundedRect(px, py, pw, ph, 4, 4, 'F');
+    }
+    doc.setTextColor(...fg);
+    doc.text(text, px + 7, yBaseline);
+  };
+
+  const drawKeyValueCard = (
+    title: string,
+    rows: PDFKeyValueRow[],
+    opts?: {
+      bg?: [number, number, number];
+      border?: [number, number, number];
+      titleColor?: [number, number, number];
+      pill?: { text: string; bg: [number, number, number]; fg: [number, number, number] };
+    }
+  ) => {
+    if (rows.length === 0) return;
+    const rowH = 17;
+    const headerH = 22;
+    const dividerCount = rows.filter((r) => r.dividerBefore).length;
+    const cardH = 14 + headerH + rows.length * rowH + dividerCount * 6 + 6;
+    ensureSpace(cardH + 10);
+
+    const bg = opts?.bg ?? [248, 250, 252];
+    const border = opts?.border ?? [226, 232, 240];
+    const titleColor = opts?.titleColor ?? [16, 42, 86];
+
+    doc.setFillColor(...bg);
+    doc.setDrawColor(...border);
+    doc.setLineWidth(0.8);
+    doc.roundedRect(marginX, y, contentW, cardH, 8, 8, 'FD');
+
+    let cy = y + 20;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...titleColor);
+    doc.text(title.toUpperCase(), marginX + 14, cy);
+
+    if (opts?.pill) {
+      drawPill(opts.pill.text, marginX + contentW - 14, cy, opts.pill.bg, opts.pill.fg);
+    }
+
+    cy += 14;
+    for (const r of rows) {
+      if (r.dividerBefore) {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.6);
+        doc.line(marginX + 14, cy - 8, marginX + contentW - 14, cy - 8);
+        cy += 6;
+      }
+      doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+      doc.setFontSize(r.bold ? 9.5 : 8.8);
+      doc.setTextColor(r.bold ? 16 : 71, r.bold ? 42 : 85, r.bold ? 86 : 105);
+      doc.text(r.label, marginX + 14, cy);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(r.bold ? 10 : 8.8);
+      doc.setTextColor(...toneRGB(r.tone));
+      doc.text(r.value, marginX + contentW - 14, cy, { align: 'right' });
+      cy += rowH;
+    }
+
+    y += cardH + 10;
+  };
+
+  // Top Header Card
+  const headerH = 54;
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.8);
+  doc.roundedRect(marginX, y, contentW, headerH, 8, 8, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(16, 42, 86);
+  doc.text(`${payload.shiftLabel} Sedang Aktif — ${payload.branchName}`, marginX + 14, y + 21);
+
+  drawPill('SHIFT AKTIF', marginX + contentW - 14, y + 20, [239, 246, 255], [37, 99, 235], [191, 219, 254]);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Dibuka: ${payload.openedAt} oleh ${payload.employeeName}   •   Dicetak: ${payload.printedAt}`,
+    marginX + 14,
+    y + 39
+  );
+  y += headerH + 10;
+
+  // 1. Rekonsiliasi Saldo BRILink
+  drawKeyValueCard('Rekonsiliasi Saldo BRILink', payload.reconciliationRows);
+
+  // 2. Ringkasan Toko (Minuman & Aksesoris)
+  drawKeyValueCard('Ringkasan Toko (Minuman & Aksesoris)', payload.storeSummaryRows, {
+    bg: [240, 253, 244],
+    border: [187, 247, 208],
+    titleColor: [6, 78, 59],
+    pill: { text: 'Terpisah dari BRILink', bg: [209, 250, 229], fg: [6, 95, 70] },
+  });
+
+  // 3. 1. Modal Akhir
+  drawKeyValueCard('1. Modal Akhir', payload.closingBalanceRows, {
+    bg: [255, 255, 255],
+    border: [226, 232, 240],
+  });
+
+  // 4. 3. Akumulasi Total Pengeluaran
+  ensureSpace(70);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(16, 42, 86);
+  doc.text(`3. Akumulasi Total Pengeluaran (${payload.yearMonth})`, marginX, y + 10);
+  drawPill(`Total: ${payload.expenseTotalLabel}`, marginX + contentW, y + 10, [254, 242, 242], [220, 38, 38], [254, 202, 202]);
+  y += 16;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Keterangan', 'Akun / Kategori', 'Nominal']],
+    body: payload.expenseRows.length > 0 ? payload.expenseRows : [['Belum ada data pengeluaran bulan ini', '-', 'Rp0']],
+    styles: { fontSize: 8.2, cellPadding: 4.5, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.5 },
+    headStyles: { fillColor: [248, 250, 252], textColor: [16, 42, 86], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [255, 255, 255] },
+    columnStyles: { 2: { halign: 'right', fontStyle: 'bold', textColor: [220, 38, 38] } },
+    margin: { left: marginX, right: marginX },
+  });
+  y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 12;
+
+  // 5. 4. Pemeriksaan Operasional
+  ensureSpace(80);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(16, 42, 86);
+  doc.text('4. Pemeriksaan Operasional', marginX, y + 10);
+  y += 16;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Item Pemeriksaan', 'Status', 'Catatan']],
+    body: payload.operationalChecks,
+    styles: { fontSize: 8.2, cellPadding: 4.5, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.5 },
+    headStyles: { fillColor: [248, 250, 252], textColor: [16, 42, 86], fontStyle: 'bold' },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 1) {
+        const val = String(data.cell.raw || '');
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.textColor = val === 'Normal' ? [22, 163, 74] : [220, 38, 38];
+      }
+    },
+    margin: { left: marginX, right: marginX },
+  });
+  y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 12;
+
+  // 6. 5. AKUMULASI FEE BULANAN OUTLET
+  if (payload.monthlyFeeAccounts.length > 0 || payload.monthlyFeeSummaryRows.length > 0) {
+    ensureSpace(90);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(16, 42, 86);
+    doc.text(`5. AKUMULASI FEE BULANAN OUTLET (${payload.yearMonth})`, marginX, y + 10);
+    y += 16;
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Akun Admin', 'Transaksi', 'Laba BRILink']],
+      body: payload.monthlyFeeAccounts,
+      styles: { fontSize: 8.2, cellPadding: 4.5, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.5 },
+      headStyles: { fillColor: [243, 246, 250], textColor: [16, 42, 86], fontStyle: 'bold' },
+      columnStyles: { 2: { halign: 'right', fontStyle: 'bold', textColor: [22, 163, 74] } },
+      margin: { left: marginX, right: marginX },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 8;
+
+    drawKeyValueCard('Ringkasan Fee Outlet', payload.monthlyFeeSummaryRows, {
+      bg: [248, 250, 252],
+      border: [203, 213, 225],
+    });
+  }
+
+  doc.save(`${payload.filename}.pdf`);
+}
+
+export interface ProductSalesShiftPDFPayload {
+  branchName: string;
+  shiftLabel: string;
+  employeeName: string;
+  openedAt: string;
+  printedAt: string;
+  totalSales: string;
+  totalGrossProfit: string;
+  totalCashPurchases: string;
+  saleRows: [string, string, string, string, string][];
+  filename: string;
+}
+
+export function exportProductSalesShiftPDF(payload: ProductSalesShiftPDFPayload) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const marginX = 32;
+  const contentW = pageW - marginX * 2;
+  let y = 30;
+
+  // Header Card
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.8);
+  doc.roundedRect(marginX, y, contentW, 54, 8, 8, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(16, 42, 86);
+  doc.text(`LAPORAN PENJUALAN PRODUK (${payload.shiftLabel}) — ${payload.branchName}`, marginX + 14, y + 21);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Dibuka: ${payload.openedAt} oleh ${payload.employeeName}   •   Dicetak: ${payload.printedAt}`,
+    marginX + 14,
+    y + 39
+  );
+  y += 66;
+
+  // Ringkasan Toko Card
+  doc.setFillColor(240, 253, 244);
+  doc.setDrawColor(187, 247, 208);
+  doc.setLineWidth(0.8);
+  doc.roundedRect(marginX, y, contentW, 84, 8, 8, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(6, 78, 59);
+  doc.text('RINGKASAN TOKO (MINUMAN & AKSESORIS)', marginX + 14, y + 20);
+
+  const summaryRows: [string, string, [number, number, number]][] = [
+    ['Penjualan Produk (Minuman/Aksesoris)', payload.totalSales, [22, 163, 74]],
+    ['Laba Kotor Toko (Shift Ini)', payload.totalGrossProfit, [22, 163, 74]],
+    ['Pembelian Stok Toko (Tunai)', payload.totalCashPurchases, [71, 85, 105]],
+  ];
+  let sy = y + 36;
+  for (const [lbl, val, rgb] of summaryRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(lbl, marginX + 14, sy);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...rgb);
+    doc.text(val, marginX + contentW - 14, sy, { align: 'right' });
+    sy += 17;
+  }
+  y += 96;
+
+  // Detail Penjualan Shift Table
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(16, 42, 86);
+  doc.text('Rincian Transaksi Penjualan Produk Shift Ini', marginX, y + 10);
+  y += 16;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Waktu', 'Kasir', 'Item Produk', 'Omzet', 'Laba Kotor']],
+    body:
+      payload.saleRows.length > 0
+        ? payload.saleRows
+        : [['-', '-', 'Belum ada penjualan produk pada shift ini', 'Rp0', 'Rp0']],
+    styles: { fontSize: 8.2, cellPadding: 4.5, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.5 },
+    headStyles: { fillColor: [240, 253, 244], textColor: [6, 78, 59], fontStyle: 'bold' },
+    columnStyles: {
+      3: { halign: 'right', fontStyle: 'bold' },
+      4: { halign: 'right', fontStyle: 'bold', textColor: [22, 163, 74] },
+    },
+    margin: { left: marginX, right: marginX },
+  });
+
+  doc.save(`${payload.filename}.pdf`);
+}
