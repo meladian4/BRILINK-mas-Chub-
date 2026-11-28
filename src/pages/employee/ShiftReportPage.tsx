@@ -344,28 +344,16 @@ export function ShiftReportPage() {
 
     const rows: (string | number)[][] =
       list.length > 0
-        ? [
-            ...list.map((tx) => [
-              formatDateTimeID(tx.transaction_at),
-              tx.transaction_type?.name || '-',
-              tx.reference_number || '-',
-              formatIDR(tx.nominal),
-              formatIDR(tx.customer_fee),
-              formatIDR(tx.external_fee),
-              formatIDR(tx.net_fee),
-              tx.status,
-            ]),
-            [
-              'TOTAL (BERHASIL)',
-              `${successList.length} trx`,
-              '-',
-              formatIDR(totalNominal),
-              '-',
-              '-',
-              formatIDR(totalNetFee),
-              '-',
-            ],
-          ]
+        ? list.map((tx) => [
+            formatDateTimeID(tx.transaction_at),
+            tx.transaction_type?.name || '-',
+            tx.reference_number || '-',
+            formatIDR(tx.nominal),
+            formatIDR(tx.customer_fee),
+            formatIDR(tx.external_fee),
+            formatIDR(tx.net_fee),
+            tx.status,
+          ])
         : [['Belum ada transaksi BRILink pada shift ini', '-', '-', '-', '-', '-', '-', '-']];
 
     const branchName = profile?.branch?.name || 'Outlet BRILink';
@@ -375,6 +363,9 @@ export function ShiftReportPage() {
     exportToPDF({
       title: `LAPORAN TRANSAKSI BRILINK — ${branchName}`,
       subtitle: `Admin: ${adminName} • Dibuka: ${formatDateTimeID(openShift.opened_at)}`,
+      summaryText: `TOTAL BERHASIL: ${successList.length} trx   •   Total Nominal: ${formatIDR(totalNominal)}   •   Total Fee Bersih: ${formatIDR(totalNetFee)}`,
+      orientation: 'portrait',
+      compact: true,
       filename: `laporan-transaksi-brilink-${ym}-${openShift.shift_type.toLowerCase()}`,
       headers: ['Waktu', 'Layanan', 'No. Ref', 'Nominal', 'Admin', 'Pot. Bank', 'Fee Bersih', 'Status'],
       rows,
@@ -404,7 +395,13 @@ export function ShiftReportPage() {
 
     const reconciliationRows: PDFKeyValueRow[] = recon
       ? [
-          { label: 'Modal Awal', value: formatIDR(recon.opening_total_balance), tone: 'navy' },
+          {
+            label: recon.resolved_adjustment_effect
+              ? `Modal Awal (termasuk penyesuaian ${recon.resolved_adjustment_effect >= 0 ? '+' : ''}${formatIDR(recon.resolved_adjustment_effect)})`
+              : 'Modal Awal',
+            value: formatIDR(recon.opening_total_balance),
+            tone: 'navy',
+          },
           {
             label: `Arus Kas Bersih BRILink (${recon.total_brilink_tx_count} trx)`,
             value: `+${formatIDR(recon.net_brilink_cash_flow)}`,
@@ -412,15 +409,6 @@ export function ShiftReportPage() {
           },
           { label: 'Fee admin Shift ini', value: `+${formatIDR(recon.total_brilink_net_fee)}`, tone: 'blue' },
           { label: 'Pengeluaran Operasional (Shift Ini)', value: `-${formatIDR(recon.total_expenses)}`, tone: 'red' },
-          ...(recon.resolved_adjustment_effect
-            ? [
-                {
-                  label: 'Penarikan Surplus / Tutup Minus',
-                  value: `${recon.resolved_adjustment_effect >= 0 ? '+' : ''}${formatIDR(recon.resolved_adjustment_effect)}`,
-                  tone: (recon.resolved_adjustment_effect >= 0 ? 'emerald' : 'red') as 'emerald' | 'red',
-                },
-              ]
-            : []),
           ...(feeBriAmount > 0
             ? [{ label: 'Fee BRI', value: `+${formatIDR(feeBriAmount)}`, tone: 'blue' as const }]
             : []),
@@ -763,7 +751,15 @@ export function ShiftReportPage() {
                       Rekonsiliasi Saldo BRILink
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Modal Awal</span>
+                      <span className="text-slate-600">
+                        Modal Awal
+                        {Boolean(recon.resolved_adjustment_effect) && (
+                          <span className="ml-1 text-[11px] font-semibold text-blue-600">
+                            (termasuk surplus/minus {(recon.resolved_adjustment_effect ?? 0) >= 0 ? '+' : ''}
+                            {formatIDR(recon.resolved_adjustment_effect ?? 0)})
+                          </span>
+                        )}
+                      </span>
                       <span className="font-semibold tabular-nums">{formatIDR(recon.opening_total_balance)}</span>
                     </div>
                     <div className="flex justify-between">
@@ -788,21 +784,6 @@ export function ShiftReportPage() {
                         -{formatIDR(recon.total_expenses)}
                       </span>
                     </div>
-                    {Boolean(recon.resolved_adjustment_effect) && (
-                      <div className="flex justify-between">
-                        <span className="text-slate-600">Penarikan Surplus / Tutup Minus</span>
-                        <span
-                          className={`font-semibold tabular-nums ${
-                            (recon.resolved_adjustment_effect ?? 0) >= 0
-                              ? 'text-emerald-700'
-                              : 'text-red-700'
-                          }`}
-                        >
-                          {(recon.resolved_adjustment_effect ?? 0) >= 0 ? '+' : ''}
-                          {formatIDR(recon.resolved_adjustment_effect ?? 0)}
-                        </span>
-                      </div>
-                    )}
                     {feeBriAmount > 0 && (
                       <div className="flex justify-between">
                         <span className="text-slate-600">Tambahan Fee BRI (Manual)</span>

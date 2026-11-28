@@ -5,6 +5,9 @@ import autoTable from 'jspdf-autotable';
 export interface ExportTablePayload {
   title: string;
   subtitle: string;
+  summaryText?: string;
+  orientation?: 'portrait' | 'landscape';
+  compact?: boolean;
   filename: string;
   headers: string[];
   rows: (string | number)[][];
@@ -14,6 +17,7 @@ export function exportToExcel(payload: ExportTablePayload) {
   const wsData = [
     [payload.title],
     [payload.subtitle],
+    ...(payload.summaryText ? [[payload.summaryText]] : []),
     [],
     payload.headers,
     ...payload.rows,
@@ -25,28 +29,51 @@ export function exportToExcel(payload: ExportTablePayload) {
 }
 
 export function exportToPDF(payload: ExportTablePayload) {
+  const orientation =
+    payload.orientation ?? (payload.headers.length > 6 ? 'landscape' : 'portrait');
+  const marginX = payload.compact ? 22 : 40;
   const doc = new jsPDF({
-    orientation: payload.headers.length > 6 ? 'landscape' : 'portrait',
+    orientation,
     unit: 'pt',
     format: 'a4',
   });
 
-  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(payload.compact ? 12 : 14);
   doc.setTextColor(15, 41, 66);
-  doc.text(payload.title, 40, 42);
+  doc.text(payload.title, marginX, payload.compact ? 32 : 42);
 
-  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(payload.compact ? 8.5 : 9.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(payload.subtitle, 40, 58);
+  doc.text(payload.subtitle, marginX, payload.compact ? 46 : 58);
+
+  let startY = payload.compact ? 56 : 72;
+  if (payload.summaryText) {
+    const pageW = doc.internal.pageSize.getWidth();
+    doc.setFillColor(239, 246, 255);
+    doc.setDrawColor(191, 219, 254);
+    doc.setLineWidth(0.7);
+    doc.roundedRect(marginX, startY, pageW - marginX * 2, 22, 5, 5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(16, 42, 86);
+    doc.text(payload.summaryText, marginX + 10, startY + 14);
+    startY += 30;
+  }
 
   autoTable(doc, {
-    startY: 72,
+    startY,
     head: [payload.headers],
     body: payload.rows.map((r) => r.map((cell) => String(cell))),
-    styles: { fontSize: 8, cellPadding: 4 },
+    styles: {
+      fontSize: payload.compact ? 7.2 : 8,
+      cellPadding: payload.compact ? 2.8 : 4,
+      overflow: 'linebreak',
+    },
     headStyles: { fillColor: [15, 41, 66], textColor: 255, fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
-    margin: { left: 40, right: 40 },
+    margin: { left: marginX, right: marginX },
   });
 
   doc.save(`${payload.filename}.pdf`);
