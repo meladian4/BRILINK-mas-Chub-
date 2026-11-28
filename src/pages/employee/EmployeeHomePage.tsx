@@ -98,10 +98,14 @@ export function EmployeeHomePage() {
   const [monthlyBranchStats, setMonthlyBranchStats] = useState<{
     totalTx: number;
     totalFee: number;
-    accounts: Array<{ employee_id: string; full_name: string; tx_count: number }>;
+    totalFeeBri: number;
+    grandTotalFee: number;
+    accounts: Array<{ employee_id: string; full_name: string; tx_count: number; total_brilink_fee: number }>;
   }>({
     totalTx: 0,
     totalFee: 0,
+    totalFeeBri: 0,
+    grandTotalFee: 0,
     accounts: [],
   });
 
@@ -168,16 +172,23 @@ export function EmployeeHomePage() {
       });
       const parsedMonthly = monthlyData as {
         branch_total_fee?: number;
+        branch_total_fee_bri?: number;
+        branch_grand_total_fee?: number;
         accounts?: Array<{ employee_id: string; full_name: string; tx_count: number; total_brilink_fee: number }>;
       } | null;
       const accounts = parsedMonthly?.accounts || [];
       setMonthlyBranchStats({
         totalTx: accounts.reduce((sum, a) => sum + (a.tx_count ?? 0), 0),
         totalFee: parsedMonthly?.branch_total_fee ?? 0,
+        totalFeeBri: parsedMonthly?.branch_total_fee_bri ?? 0,
+        grandTotalFee:
+          parsedMonthly?.branch_grand_total_fee ??
+          (parsedMonthly?.branch_total_fee ?? 0) + (parsedMonthly?.branch_total_fee_bri ?? 0),
         accounts: accounts.map((a) => ({
           employee_id: a.employee_id,
           full_name: a.full_name,
           tx_count: a.tx_count ?? 0,
+          total_brilink_fee: a.total_brilink_fee ?? 0,
         })),
       });
     };
@@ -289,42 +300,70 @@ export function EmployeeHomePage() {
         </section>
 
         {/* BRILink vs Store Metrics */}
-        <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="fintech-card p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Transaksi BRILink</div>
-            <div className="mt-1.5 text-xl font-extrabold tabular-nums text-[#102A56] sm:text-2xl">
-              {formatNumber(displayTxCount)}
+        <section className="space-y-2.5">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="fintech-card p-3.5">
+              <div className="text-[11px] font-semibold text-slate-500">Transaksi BRILink</div>
+              <div className="mt-1.5 text-xl font-extrabold tabular-nums text-[#102A56] sm:text-2xl">
+                {formatNumber(displayTxCount)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400">Trx {periodLabel}</div>
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-400">Trx {periodLabel}</div>
+            <div className="fintech-card p-3.5">
+              <div className="text-[11px] font-semibold text-slate-500">Laba BRILink</div>
+              <div className="mt-1.5 text-lg font-extrabold tabular-nums text-[#2563EB] sm:text-xl">
+                {formatIDR(displayBrilinkProfit)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400">Fee bersih {periodLabel}</div>
+            </div>
+            <div className="fintech-card p-3.5">
+              <div className="text-[11px] font-semibold text-slate-500">Laba Toko</div>
+              <div className="mt-1.5 text-lg font-extrabold tabular-nums text-[#16A34A] sm:text-xl">
+                {formatIDR(displayStoreProfit)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400">Toko {periodLabel}</div>
+            </div>
           </div>
-          <div className="fintech-card p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Laba BRILink</div>
-            <div className="mt-1.5 text-lg font-extrabold tabular-nums text-[#2563EB] sm:text-xl">
-              {formatIDR(displayBrilinkProfit)}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="fintech-card p-3.5">
+              <div className="text-[11px] font-semibold text-slate-500">Trx Bulanan Cabang</div>
+              <div className="mt-1 text-xl font-extrabold tabular-nums text-[#102A56] sm:text-2xl">
+                {formatNumber(monthlyBranchStats.totalTx)}
+              </div>
+              <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                {monthlyBranchStats.accounts.map((acc) => (
+                  <div key={acc.employee_id} className="flex items-center justify-between gap-1">
+                    <span className="truncate">{acc.full_name}</span>
+                    <span className="shrink-0 font-bold tabular-nums text-[#102A56]">
+                      {formatNumber(acc.tx_count)} trx
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-400">Fee bersih {periodLabel}</div>
-          </div>
-          <div className="fintech-card p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Laba Toko</div>
-            <div className="mt-1.5 text-lg font-extrabold tabular-nums text-[#16A34A] sm:text-xl">
-              {formatIDR(displayStoreProfit)}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-400">Toko {periodLabel}</div>
-          </div>
-          <div className="fintech-card p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Trx Bulanan Cabang</div>
-            <div className="mt-1.5 text-xl font-extrabold tabular-nums text-[#102A56] sm:text-2xl">
-              {formatNumber(monthlyBranchStats.totalTx)}
-            </div>
-            <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
-              {monthlyBranchStats.accounts.map((acc) => (
-                <div key={acc.employee_id} className="flex items-center justify-between gap-1">
-                  <span className="truncate">{acc.full_name}</span>
-                  <span className="shrink-0 font-bold tabular-nums text-[#102A56]">
-                    {formatNumber(acc.tx_count)} trx
+
+            <div className="fintech-card p-3.5">
+              <div className="text-[11px] font-semibold text-slate-500">Fee Bulanan Outlet</div>
+              <div className="mt-1 text-lg font-extrabold tabular-nums text-[#16A34A] sm:text-xl">
+                {formatIDR(monthlyBranchStats.grandTotalFee)}
+              </div>
+              <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                {monthlyBranchStats.accounts.map((acc) => (
+                  <div key={acc.employee_id} className="flex items-center justify-between gap-1">
+                    <span className="truncate">{acc.full_name}</span>
+                    <span className="shrink-0 font-bold tabular-nums text-[#16A34A]">
+                      {formatIDR(acc.total_brilink_fee)}
+                    </span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-1 border-t border-slate-100 pt-0.5">
+                  <span className="truncate">Fee BRI</span>
+                  <span className="shrink-0 font-bold tabular-nums text-[#2563EB]">
+                    {formatIDR(monthlyBranchStats.totalFeeBri)}
                   </span>
                 </div>
-              ))}
+              </div>
             </div>
           </div>
         </section>
