@@ -13,12 +13,14 @@ import {
   Menu,
   X,
   Building2,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 
 const navItems = [
   { to: '/admin', label: 'Dashboard Konsolidasi', icon: LayoutDashboard },
+  { to: '/admin/evaluation', label: 'Evaluasi', icon: TrendingUp },
   { to: '/admin/transactions', label: 'Transaksi BRILink', icon: ArrowLeftRight },
   { to: '/admin/shifts', label: 'Shift & Serah Terima', icon: Clock },
   { to: '/admin/prices', label: 'Harga Jual & Stok', icon: Tag },

@@ -18,6 +18,7 @@ import { EmployeeAccountPage } from './pages/employee/EmployeeAccountPage';
 
 // Super Admin Pages
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminEvaluationPage } from './pages/admin/AdminEvaluationPage';
 import { AdminTransactionsPage } from './pages/admin/AdminTransactionsPage';
 import { AdminShiftsPage } from './pages/admin/AdminShiftsPage';
 import { AdminPricesStockPage } from './pages/admin/AdminPricesStockPage';
@@ -90,6 +91,7 @@ export default function App() {
 
             {/* Super Admin Routes */}
             <Route path="/admin" element={<RequireRole role="SUPER_ADMIN"><AdminDashboardPage /></RequireRole>} />
+            <Route path="/admin/evaluation" element={<RequireRole role="SUPER_ADMIN"><AdminEvaluationPage /></RequireRole>} />
             <Route path="/admin/transactions" element={<RequireRole role="SUPER_ADMIN"><AdminTransactionsPage /></RequireRole>} />
             <Route path="/admin/shifts" element={<RequireRole role="SUPER_ADMIN"><AdminShiftsPage /></RequireRole>} />
             <Route path="/admin/prices" element={<RequireRole role="SUPER_ADMIN"><AdminPricesStockPage /></RequireRole>} />
