@@ -6,7 +6,7 @@ import { formatIDR, formatNumber, formatDateID, jakartaTodayISO } from '../../li
 import { exportToPDF } from '../../lib/exportReports';
 import type { FinancialSummaryResponse } from '../../types/database';
 
-type EvalMode = 'mtd' | 'same_day' | 'vs_last_month' | 'day_to_day' | 'custom';
+type EvalMode = 'vs_last_month' | 'same_day' | 'today_vs_month_end' | 'mtd' | 'day_to_day' | 'custom';
 type SortMode = 'fee_desc' | 'fee_asc' | 'tx_desc' | 'code_asc';
 
 function pad2(n: number): string {
@@ -43,6 +43,14 @@ function computePresetDates(mode: Exclude<EvalMode, 'custom'>, todayISO: string)
       prevEnd: prevClampedDay,
     };
   }
+  if (mode === 'today_vs_month_end') {
+    return {
+      curStart: todayISO,
+      curEnd: todayISO,
+      prevStart: prevMonthEnd,
+      prevEnd: prevMonthEnd,
+    };
+  }
   if (mode === 'vs_last_month') {
     return {
       curStart: curMonthStart,
@@ -77,6 +85,7 @@ function formatPct(diff: number, prev: number): string {
 
 export function AdminEvaluationPage() {
   const todayISO = jakartaTodayISO();
+  const dayNum = Number(todayISO.split('-')[2]);
 
   const [mode, setMode] = useState<EvalMode>('vs_last_month');
   const [sortBy, setSortBy] = useState<SortMode>('fee_desc');
@@ -248,6 +257,8 @@ export function AdminEvaluationPage() {
           <div className="flex flex-wrap gap-1.5">
             {([
               { id: 'vs_last_month', label: 'Bulan Ini vs Akhir Bulan Lalu' },
+              { id: 'same_day', label: `Tgl ${dayNum} Ini vs Tgl ${dayNum} Lalu` },
+              { id: 'today_vs_month_end', label: 'Hari Ini vs Akhir Bulan Kemarin' },
               { id: 'custom', label: 'Custom Tanggal' },
             ] as const).map((item) => (
               <button
