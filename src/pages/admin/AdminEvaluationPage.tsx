@@ -77,12 +77,11 @@ function formatPct(diff: number, prev: number): string {
 
 export function AdminEvaluationPage() {
   const todayISO = jakartaTodayISO();
-  const dayNum = Number(todayISO.split('-')[2]);
 
-  const [mode, setMode] = useState<EvalMode>('mtd');
+  const [mode, setMode] = useState<EvalMode>('vs_last_month');
   const [sortBy, setSortBy] = useState<SortMode>('fee_desc');
 
-  const initialDates = computePresetDates('mtd', todayISO);
+  const initialDates = computePresetDates('vs_last_month', todayISO);
   const [curStart, setCurStart] = useState(initialDates.curStart);
   const [curEnd, setCurEnd] = useState(initialDates.curEnd);
   const [prevStart, setPrevStart] = useState(initialDates.prevStart);
@@ -248,10 +247,7 @@ export function AdminEvaluationPage() {
 
           <div className="flex flex-wrap gap-1.5">
             {([
-              { id: 'mtd', label: `Tgl 1–${dayNum} Ini vs 1–${dayNum} Lalu` },
-              { id: 'same_day', label: `Tgl ${dayNum} Ini vs Tgl ${dayNum} Lalu` },
               { id: 'vs_last_month', label: 'Bulan Ini vs Akhir Bulan Lalu' },
-              { id: 'day_to_day', label: 'Hari Ini vs Kemarin' },
               { id: 'custom', label: 'Custom Tanggal' },
             ] as const).map((item) => (
               <button
