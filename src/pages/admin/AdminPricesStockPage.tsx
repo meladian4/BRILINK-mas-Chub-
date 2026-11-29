@@ -164,7 +164,7 @@ export function AdminPricesStockPage() {
 
         <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="text-xs text-slate-600">
-            Hanya Super Admin yang dapat mengatur atau mengubah harga jual per cabang. Semua perubahan tercatat pada riwayat harga.
+            Kelola modal Laci Modal Toko per cabang dan pantau riwayat mutasi serta perubahan harga jual.
           </div>
           <select
             value={branchId}
@@ -228,87 +228,6 @@ export function AdminPricesStockPage() {
                 </div>
               );
             })}
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Cabang</th>
-                  <th className="px-3 py-3 font-semibold">Produk / Kategori</th>
-                  <th className="px-3 py-3 text-right font-semibold">Stok</th>
-                  <th className="px-3 py-3 text-right font-semibold">Modal Rata-rata</th>
-                  <th className="px-3 py-3 text-right font-semibold">Nilai Stok</th>
-                  <th className="px-3 py-3 text-right font-semibold">Harga Jual</th>
-                  <th className="px-3 py-3 text-right font-semibold">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {products.map((p) => {
-                  const bal = p.inventory_balances?.[0];
-                  const price = p.product_prices?.[0]?.selling_price ?? 0;
-                  const handleSaveDrawer = async () => {
-    if (!drawerModal || !isOnline || drawerAmount <= 0) return;
-    setSavingDrawer(true);
-    setFeedback(null);
-    const { error } = await supabase.rpc('rpc_adjust_store_drawer', {
-      p_branch_id: drawerModal.branch.id,
-      p_movement_type: drawerModal.type,
-      p_amount: drawerAmount,
-      p_notes: drawerNotes.trim(),
-    });
-    if (error) {
-      setFeedback({ type: 'error', msg: error.message });
-    } else {
-      setFeedback({
-        type: 'success',
-        msg: `${drawerModal.type === 'CAPITAL_IN' ? 'Pengisian modal' : 'Penarikan kas'} Laci Toko ${drawerModal.branch.name} sebesar ${formatIDR(drawerAmount)} berhasil dicatat.`,
-      });
-      setDrawerModal(null);
-      setDrawerAmount(0);
-      setDrawerNotes('');
-      await loadData();
-    }
-    setSavingDrawer(false);
-  };
-
-  const visibleBranches = branchId === 'ALL' ? branches : branches.filter((b) => b.id === branchId);
-
-  return (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-bold text-slate-800">{p.branch?.name}</td>
-                      <td className="px-3 py-3">
-                        <div className="font-bold text-slate-900">{p.name}</div>
-                        <div className="text-[11px] text-slate-500">{p.category?.name}</div>
-                      </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums">
-                        {bal?.stock_base ?? 0} {p.base_unit?.name}
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{formatIDR(bal?.avg_cost_base ?? 0)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{formatIDR(bal?.total_value ?? 0)}</td>
-                      <td className={`px-3 py-3 text-right font-bold tabular-nums ${price > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {price > 0 ? formatIDR(price) : 'Belum diatur'}
-                      </td>
-                      <td className="px-3 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditTarget(p);
-                            setNewPrice(price);
-                            setReason('');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-                        >
-                          <Tag className="h-3.5 w-3.5" /> Atur Harga
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
           </div>
         </div>
 
