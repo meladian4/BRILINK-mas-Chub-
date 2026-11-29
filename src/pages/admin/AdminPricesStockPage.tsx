@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Tag, History, Wallet, ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
+import { Tag, History, Wallet, ArrowUpCircle } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -187,7 +187,7 @@ export function AdminPricesStockPage() {
                 Laci Modal Toko (Terpisah dari BRILink)
               </h3>
               <p className="text-xs text-slate-500">
-                Hanya Super Admin yang dapat mengisi atau menarik modal Laci Toko. Penjualan toko otomatis menambah saldo; kulakan tunai dari laci otomatis memotong saldo.
+                Hanya Super Admin yang dapat mengisi modal Laci Toko. Penjualan toko otomatis menambah saldo; kulakan tunai &amp; setor kas ke Super Admin memotong saldo.
               </p>
             </div>
             <div className="text-right">
@@ -223,18 +223,6 @@ export function AdminPricesStockPage() {
                       className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <ArrowUpCircle className="h-3.5 w-3.5" /> Isi Modal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isOnline || bal <= 0}
-                      onClick={() => {
-                        setDrawerModal({ branch: b, type: 'CAPITAL_OUT', currentBalance: bal });
-                        setDrawerAmount(0);
-                        setDrawerNotes('');
-                      }}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                    >
-                      <ArrowDownCircle className="h-3.5 w-3.5" /> Tarik
                     </button>
                   </div>
                 </div>
@@ -336,7 +324,7 @@ export function AdminPricesStockPage() {
               {drawerMovements.map((m) => {
                 const labelMap: Record<StoreDrawerMovementRow['movement_type'], string> = {
                   CAPITAL_IN: 'Isi Modal (Super Admin)',
-                  CAPITAL_OUT: 'Tarik Kas (Super Admin)',
+                  CAPITAL_OUT: 'Setor ke Super Admin',
                   SALE: 'Penjualan Toko',
                   SALE_REVERSAL: 'Reversal Penjualan',
                   PURCHASE: 'Kulakan Stok (Laci)',

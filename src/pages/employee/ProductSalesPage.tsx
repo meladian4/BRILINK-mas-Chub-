@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
+import { CurrencyInput } from '../../components/CurrencyInput';
 import { ShiftGateBanner } from '../../components/ShiftGateBanner';
 import {
   DateRangeFilter,
@@ -64,6 +65,10 @@ export function ProductSalesPage() {
   const [reversalTarget, setReversalTarget] = useState<SaleRow | null>(null);
   const [reversalReason, setReversalReason] = useState('');
   const [reversing, setReversing] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [depositAmount, setDepositAmount] = useState(0);
+  const [depositNotes, setDepositNotes] = useState('');
+  const [depositing, setDepositing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -214,6 +219,29 @@ export function ProductSalesPage() {
     setReversing(false);
   };
 
+  const handleDepositToAdmin = async () => {
+    if (!isOnline || depositAmount <= 0) return;
+    setDepositing(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_deposit_store_drawer', {
+      p_amount: depositAmount,
+      p_notes: depositNotes.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Setoran kas toko ke Super Admin sebesar ${formatIDR(depositAmount)} berhasil dicatat. Saldo Laci Toko sudah diperbarui.`,
+      });
+      setDepositOpen(false);
+      setDepositAmount(0);
+      setDepositNotes('');
+      await loadData();
+    }
+    setDepositing(false);
+  };
+
   const rangeInfo = resolveDateRange(dateFilter);
   const activeSales = todaySales.filter((s) => s.status !== 'REVERSED');
   const periodTotalSales = activeSales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
@@ -282,14 +310,29 @@ export function ProductSalesPage() {
             </div>
           </div>
           <DateRangeFilter value={dateFilter} onChange={setDateFilter} compact />
-          <div className="flex justify-between text-xs pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
             <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
               <Wallet className="h-3.5 w-3.5 text-emerald-700" />
               Saldo Laci Modal Toko (Saat Ini)
             </span>
-            <span className="font-extrabold tabular-nums text-emerald-800">
-              {formatIDR(storeDrawerBalance)}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold tabular-nums text-emerald-800">
+                {formatIDR(storeDrawerBalance)}
+              </span>
+              <button
+                type="button"
+                disabled={!isOnline || storeDrawerBalance <= 0}
+                onClick={() => {
+                  setDepositOpen(true);
+                  setDepositAmount(0);
+                  setDepositNotes('');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <ArrowUpRight className="h-3 w-3" />
+                Setor ke Super Admin
+              </button>
+            </div>
           </div>
           <div className="flex justify-between text-xs pt-1">
             <span className="text-slate-600">Penjualan Produk (Minuman/Aksesoris)</span>
@@ -556,6 +599,65 @@ export function ProductSalesPage() {
                   className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                 >
                   {reversing ? 'Memproses...' : 'Konfirmasi Reversal'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {depositOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center gap-2 text-base font-bold text-emerald-800">
+                <Wallet className="h-5 w-5" />
+                Setor Kas Laci Toko ke Super Admin
+              </div>
+              <div className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900">
+                Saldo Laci Toko tersedia:{' '}
+                <strong className="text-sm tabular-nums">{formatIDR(storeDrawerBalance)}</strong>
+              </div>
+              <CurrencyInput
+                label="Nominal Setoran"
+                value={depositAmount}
+                onChange={setDepositAmount}
+                required
+              />
+              {depositAmount > storeDrawerBalance && (
+                <p className="text-xs font-semibold text-red-600">
+                  Nominal setoran melebihi saldo Laci Toko yang tersedia.
+                </p>
+              )}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Catatan Setoran (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={depositNotes}
+                  onChange={(e) => setDepositNotes(e.target.value)}
+                  placeholder="Contoh: Setor hasil penjualan toko minggu ini"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDepositOpen(false)}
+                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    depositing ||
+                    !isOnline ||
+                    depositAmount <= 0 ||
+                    depositAmount > storeDrawerBalance
+                  }
+                  onClick={handleDepositToAdmin}
+                  className="flex-1 rounded-xl bg-emerald-700 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {depositing ? 'Menyimpan...' : 'Setor Sekarang'}
                 </button>
               </div>
             </div>
