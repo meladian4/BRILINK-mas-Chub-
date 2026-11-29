@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { ShiftGateBanner } from '../../components/ShiftGateBanner';
@@ -29,6 +29,9 @@ interface SaleRow {
   total_gross_profit: number;
   sold_at: string;
   notes: string;
+  status?: 'SUCCESS' | 'REVERSED';
+  reversal_reason?: string | null;
+  reversed_at?: string | null;
   employee?: { full_name: string } | null;
   items?: Array<{
     quantity: number;
@@ -57,12 +60,16 @@ export function ProductSalesPage() {
     employee?: { full_name: string } | null;
   } | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [storeDrawerBalance, setStoreDrawerBalance] = useState(0);
+  const [reversalTarget, setReversalTarget] = useState<SaleRow | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
+  const [reversing, setReversing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!profile?.branch_id) return;
     const { startDate, endDate } = resolveDateRange(dateFilter);
-    const [{ data: prods }, { data: sales }, { data: purchases }, { data: openShiftRow }] = await Promise.all([
+    const [{ data: prods }, { data: sales }, { data: purchases }, { data: openShiftRow }, { data: drawerRow }] = await Promise.all([
       supabase
         .from('products')
         .select(
@@ -74,7 +81,7 @@ export function ProductSalesPage() {
       supabase
         .from('sales')
         .select(
-          'id, total_amount, total_gross_profit, sold_at, notes, employee:user_profiles(full_name), items:sale_items(quantity, subtotal, product:products(name))'
+          'id, total_amount, total_gross_profit, sold_at, notes, status, reversal_reason, reversed_at, employee:user_profiles(full_name), items:sale_items(quantity, subtotal, product:products(name))'
         )
         .eq('branch_id', profile.branch_id)
         .gte('sale_date', startDate)
@@ -95,9 +102,15 @@ export function ProductSalesPage() {
         .order('opened_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabase
+        .from('store_drawers')
+        .select('balance')
+        .eq('branch_id', profile.branch_id)
+        .maybeSingle(),
     ]);
     setProducts((prods as ProductWithDetails[]) || []);
     setTodaySales((sales as unknown as SaleRow[]) || []);
+    setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
     const cashSum = ((purchases as Array<{ total_amount: number }>) || []).reduce(
       (sum, p) => sum + Number(p.total_amount || 0),
       0
@@ -175,15 +188,42 @@ export function ProductSalesPage() {
     setSubmitting(false);
   };
 
+  const handleReverseSale = async () => {
+    if (!reversalTarget || !isOnline) return;
+    if (!reversalReason.trim()) {
+      setFeedback({ type: 'error', msg: 'Keterangan / alasan reversal wajib diisi.' });
+      return;
+    }
+    setReversing(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_reverse_sale', {
+      p_sale_id: reversalTarget.id,
+      p_reason: reversalReason.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Reversal penjualan ${formatIDR(reversalTarget.total_amount)} berhasil. Stok barang & saldo Laci Toko sudah disesuaikan.`,
+      });
+      setReversalTarget(null);
+      setReversalReason('');
+      await loadData();
+    }
+    setReversing(false);
+  };
+
   const rangeInfo = resolveDateRange(dateFilter);
-  const periodTotalSales = todaySales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
-  const periodGrossProfit = todaySales.reduce((sum, s) => sum + Number(s.total_gross_profit || 0), 0);
+  const activeSales = todaySales.filter((s) => s.status !== 'REVERSED');
+  const periodTotalSales = activeSales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
+  const periodGrossProfit = activeSales.reduce((sum, s) => sum + Number(s.total_gross_profit || 0), 0);
 
   const handleExportSalesShiftPDF = () => {
     if (!profile?.branch_id) return;
     setExportingPdf(true);
 
-    const saleRows: [string, string, string, string, string][] = todaySales.map((s) => {
+    const saleRows: [string, string, string, string, string][] = activeSales.map((s) => {
       const itemText =
         s.items && s.items.length > 0
           ? s.items.map((it) => `${it.product?.name || 'Produk'} x${it.quantity}`).join(', ')
@@ -242,6 +282,15 @@ export function ProductSalesPage() {
             </div>
           </div>
           <DateRangeFilter value={dateFilter} onChange={setDateFilter} compact />
+          <div className="flex justify-between text-xs pt-1">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-900">
+              <Wallet className="h-3.5 w-3.5 text-emerald-700" />
+              Saldo Laci Modal Toko (Saat Ini)
+            </span>
+            <span className="font-extrabold tabular-nums text-emerald-800">
+              {formatIDR(storeDrawerBalance)}
+            </span>
+          </div>
           <div className="flex justify-between text-xs pt-1">
             <span className="text-slate-600">Penjualan Produk (Minuman/Aksesoris)</span>
             <span className="font-semibold tabular-nums text-emerald-700">
@@ -379,8 +428,6 @@ export function ProductSalesPage() {
         {/* Sales History by Date / Month / Custom */}
         {(() => {
           const range = resolveDateRange(dateFilter);
-          const periodTotal = todaySales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
-          const periodProfit = todaySales.reduce((sum, s) => sum + Number(s.total_gross_profit || 0), 0);
           return (
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -389,9 +436,9 @@ export function ProductSalesPage() {
                     Penjualan — {range.label}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {todaySales.length} transaksi • Omzet:{' '}
-                    <strong className="text-[#102A56]">{formatIDR(periodTotal)}</strong> • Laba Kotor:{' '}
-                    <strong className="text-emerald-700">{formatIDR(periodProfit)}</strong>
+                    {activeSales.length} transaksi aktif • Omzet:{' '}
+                    <strong className="text-[#102A56]">{formatIDR(periodTotalSales)}</strong> • Laba Kotor:{' '}
+                    <strong className="text-emerald-700">{formatIDR(periodGrossProfit)}</strong>
                   </p>
                 </div>
               </div>
@@ -401,32 +448,119 @@ export function ProductSalesPage() {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 text-sm">
-                  {todaySales.map((s) => (
-                    <div key={s.id} className="flex items-start justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="font-semibold tabular-nums text-slate-900">
-                          {formatIDR(s.total_amount)}
-                        </div>
-                        {s.items && s.items.length > 0 && (
-                          <div className="mt-0.5 text-xs font-medium text-slate-700">
-                            {s.items.map((it) => `${it.product?.name || 'Produk'} ×${it.quantity}`).join(', ')}
+                  {todaySales.map((s) => {
+                    const isReversed = s.status === 'REVERSED';
+                    return (
+                      <div key={s.id} className={`flex items-start justify-between gap-3 py-2.5 ${isReversed ? 'opacity-70' : ''}`}>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`font-semibold tabular-nums ${isReversed ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                              {formatIDR(s.total_amount)}
+                            </span>
+                            {isReversed && (
+                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                REVERSAL
+                              </span>
+                            )}
                           </div>
-                        )}
-                        <div className="text-xs text-slate-500">
-                          {formatDateTimeID(s.sold_at)} • {s.employee?.full_name}
-                          {s.notes ? ` • ${s.notes}` : ''}
+                          {s.items && s.items.length > 0 && (
+                            <div className="mt-0.5 text-xs font-medium text-slate-700">
+                              {s.items.map((it) => `${it.product?.name || 'Produk'} ×${it.quantity}`).join(', ')}
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-500">
+                            {formatDateTimeID(s.sold_at)} • {s.employee?.full_name}
+                            {s.notes ? ` • ${s.notes}` : ''}
+                          </div>
+                          {isReversed && s.reversal_reason && (
+                            <div className="mt-1 text-xs font-medium text-red-600">
+                              Keterangan Reversal: {s.reversal_reason}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span className={`text-xs font-semibold ${isReversed ? 'line-through text-slate-400' : 'text-emerald-700'}`}>
+                            Laba Kotor: {formatIDR(s.total_gross_profit)}
+                          </span>
+                          {!isReversed && (
+                            <button
+                              type="button"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                setReversalTarget(s);
+                                setReversalReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Reversal
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <span className="shrink-0 text-xs font-semibold text-emerald-700">
-                        Laba Kotor: {formatIDR(s.total_gross_profit)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
           );
         })()}
+
+        {reversalTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center gap-2 text-base font-bold text-red-700">
+                <RotateCcw className="h-5 w-5" />
+                Reversal Penjualan Toko
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+                <div>
+                  Nominal: <strong className="text-slate-900">{formatIDR(reversalTarget.total_amount)}</strong>
+                </div>
+                {reversalTarget.items && reversalTarget.items.length > 0 && (
+                  <div>
+                    Barang: {reversalTarget.items.map((it) => `${it.product?.name || 'Produk'} ×${it.quantity}`).join(', ')}
+                  </div>
+                )}
+                <div className="text-amber-700 font-medium pt-1">
+                  Stok barang akan dikembalikan dan saldo Laci Toko akan dipotong kembali sebesar {formatIDR(reversalTarget.total_amount)}.
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Keterangan / Alasan Reversal *
+                </label>
+                <input
+                  type="text"
+                  value={reversalReason}
+                  onChange={(e) => setReversalReason(e.target.value)}
+                  placeholder="Contoh: Salah pilih barang / salah jumlah"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReversalTarget(null);
+                    setReversalReason('');
+                  }}
+                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={reversing || !reversalReason.trim() || !isOnline}
+                  onClick={handleReverseSale}
+                  className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {reversing ? 'Memproses...' : 'Konfirmasi Reversal'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </EmployeeLayout>
   );

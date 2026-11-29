@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus } from 'lucide-react';
+import { PackagePlus, Wallet } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -28,21 +28,30 @@ export function InventoryPurchasesPage() {
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey('pur'));
   const [submitting, setSubmitting] = useState(false);
+  const [storeDrawerBalance, setStoreDrawerBalance] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadProducts = useCallback(async () => {
     if (!profile?.branch_id) return;
-    const { data } = await supabase
-      .from('products')
-      .select(
-        '*, base_unit:product_units!products_base_unit_id_fkey(id, code, name), purchase_unit:product_units!products_purchase_unit_id_fkey(id, code, name), inventory_balances(stock_base, avg_cost_base, total_value), product_unit_conversions(from_unit_id, to_base_multiplier)'
-      )
-      .eq('branch_id', profile.branch_id)
-      .eq('is_active', true)
-      .order('name', { ascending: true });
+    const [{ data }, { data: drawerRow }] = await Promise.all([
+      supabase
+        .from('products')
+        .select(
+          '*, base_unit:product_units!products_base_unit_id_fkey(id, code, name), purchase_unit:product_units!products_purchase_unit_id_fkey(id, code, name), inventory_balances(stock_base, avg_cost_base, total_value), product_unit_conversions(from_unit_id, to_base_multiplier)'
+        )
+        .eq('branch_id', profile.branch_id)
+        .eq('is_active', true)
+        .order('name', { ascending: true }),
+      supabase
+        .from('store_drawers')
+        .select('balance')
+        .eq('branch_id', profile.branch_id)
+        .maybeSingle(),
+    ]);
 
     const list = (data as ProductWithDetails[]) || [];
     setProducts(list);
+    setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
     if (list.length > 0 && !selectedProductId) {
       setSelectedProductId(list[0].id);
       setUnitId(list[0].purchase_unit_id);
@@ -140,6 +149,24 @@ export function InventoryPurchasesPage() {
     <EmployeeLayout title="Pembelian Stok Cabang">
       <div className="space-y-4">
         <ShiftGateBanner gate={gate} />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <Wallet className="h-5 w-5 text-emerald-700" />
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                Saldo Laci Modal Toko
+              </div>
+              <div className="text-[11px] text-emerald-800/80">
+                Pengisian modal laci hanya dapat dilakukan oleh Super Admin.
+              </div>
+            </div>
+          </div>
+          <div className="text-lg font-extrabold tabular-nums text-emerald-800">
+            {formatIDR(storeDrawerBalance)}
+          </div>
+        </div>
+
         <AlertBanner
           type="info"
           message="Pembelian stok dicatat sebagai aset persediaan (bukan biaya operasional langsung). Harga pokok dihitung otomatis dengan metode Moving Weighted Average Cost."
@@ -237,8 +264,8 @@ export function InventoryPurchasesPage() {
                 onChange={(e) => setPaymentSource(e.target.value as 'CASH' | 'NON_CASH')}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
               >
-                <option value="CASH">Kas Cabang (Tunai)</option>
-                <option value="NON_CASH">Non-Tunai / Modal Luar</option>
+                <option value="CASH">Ambil dari Laci Toko (Potong Saldo Laci)</option>
+                <option value="NON_CASH">Tanpa Potong Laci (Transfer / Modal Luar)</option>
               </select>
             </div>
           </div>
@@ -286,9 +313,22 @@ export function InventoryPurchasesPage() {
             </div>
           )}
 
+          {paymentSource === 'CASH' && subtotal > storeDrawerBalance && (
+            <AlertBanner
+              type="error"
+              message={`Saldo Laci Toko tidak mencukupi (tersedia ${formatIDR(storeDrawerBalance)}, dibutuhkan ${formatIDR(subtotal)}). Pilih "Tanpa Potong Laci" atau hubungi Super Admin untuk isi modal.`}
+            />
+          )}
+
           <button
             type="submit"
-            disabled={submitting || !isOnline || !selectedProduct || !gate.canTransact}
+            disabled={
+              submitting ||
+              !isOnline ||
+              !selectedProduct ||
+              !gate.canTransact ||
+              (paymentSource === 'CASH' && subtotal > storeDrawerBalance)
+            }
             className="w-full rounded-xl bg-[#2563EB] py-3.5 text-base font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
           >
             {submitting ? 'Menyimpan...' : 'Simpan Pembelian Stok'}
