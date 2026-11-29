@@ -688,26 +688,16 @@ DECLARE
   v_opening_atm BIGINT := 0;
   v_opening_cash BIGINT := 0;
   v_opening_amanah BIGINT := 0;
-  v_opening_adjustments BIGINT := 0;
   v_tx_count INTEGER := 0;
   v_tx_nominal BIGINT := 0;
   v_tx_net_fee BIGINT := 0;
   v_tx_balance_delta BIGINT := 0;
-  v_tx_atm_delta BIGINT := 0;
-  v_tx_cash_delta BIGINT := 0;
-  v_tx_app_delta BIGINT := 0;
   v_sales_total BIGINT := 0;
   v_sales_gross_profit BIGINT := 0;
   v_expenses_total BIGINT := 0;
   v_cash_purchases_total BIGINT := 0;
-  v_resolved_adj_total BIGINT := 0;
-  v_resolved_adj_atm BIGINT := 0;
-  v_resolved_adj_cash BIGINT := 0;
-  v_resolved_adj_app BIGINT := 0;
+  v_resolved_adj_effect BIGINT := 0;
   v_expected_closing BIGINT := 0;
-  v_expected_atm BIGINT := 0;
-  v_expected_cash BIGINT := 0;
-  v_expected_app BIGINT := 0;
 BEGIN
   SELECT r.v_user_id, r.v_role, r.v_branch_id
     INTO v_user_id, v_role, v_branch_id
@@ -731,30 +721,12 @@ BEGIN
   FROM public.shift_balances
   WHERE shift_id = p_shift_id AND snapshot_type = 'OPENING';
 
-  SELECT COALESCE(SUM(
-    CASE
-      WHEN adjustment_type = 'SURPLUS' THEN amount
-      WHEN adjustment_type = 'SHORTAGE' THEN -amount
-      ELSE 0
-    END
-  ), 0)
-  INTO v_opening_adjustments
-  FROM public.cash_adjustments
-  WHERE shift_id = p_shift_id
-    AND adjustment_source = 'OPENING_DIFF';
-
   SELECT
-    COUNT(*) FILTER (WHERE status = 'SUCCESS')
-      - COUNT(*) FILTER (WHERE status = 'REVERSED'),
-    COALESCE(SUM(nominal) FILTER (WHERE status = 'SUCCESS'), 0)
-      - COALESCE(SUM(nominal) FILTER (WHERE status = 'REVERSED'), 0),
+    GREATEST(0, COUNT(*) FILTER (WHERE status = 'SUCCESS') - COUNT(*) FILTER (WHERE status = 'REVERSAL')),
+    GREATEST(0, COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN nominal WHEN status = 'REVERSAL' THEN -nominal ELSE 0 END), 0)),
     COALESCE(SUM(net_fee) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0),
-    COALESCE(SUM(balance_delta) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0),
-    COALESCE(SUM(atm_delta) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0),
-    COALESCE(SUM(cash_delta) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0),
-    COALESCE(SUM(app_delta) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0)
-  INTO v_tx_count, v_tx_nominal, v_tx_net_fee, v_tx_balance_delta,
-       v_tx_atm_delta, v_tx_cash_delta, v_tx_app_delta
+    COALESCE(SUM(balance_delta) FILTER (WHERE status IN ('SUCCESS', 'REVERSAL')), 0)
+  INTO v_tx_count, v_tx_nominal, v_tx_net_fee, v_tx_balance_delta
   FROM public.brilink_transactions
   WHERE shift_id = p_shift_id;
 
@@ -773,41 +745,12 @@ BEGIN
   FROM public.inventory_purchases
   WHERE shift_id = p_shift_id AND payment_source = 'CASH';
 
-  SELECT
-    COALESCE(SUM(
-      CASE
-        WHEN ca.adjustment_type = 'SHORTAGE' THEN s.amount
-        WHEN ca.adjustment_type = 'SURPLUS' THEN -s.amount
-        ELSE 0
-      END
-    ), 0),
-    COALESCE(SUM(
-      CASE
-        WHEN s.target_account = 'ATM' THEN (CASE WHEN ca.adjustment_type = 'SHORTAGE' THEN s.amount ELSE -s.amount END)
-        ELSE 0
-      END
-    ), 0),
-    COALESCE(SUM(
-      CASE
-        WHEN s.target_account = 'CASH' THEN (CASE WHEN ca.adjustment_type = 'SHORTAGE' THEN s.amount ELSE -s.amount END)
-        ELSE 0
-      END
-    ), 0),
-    COALESCE(SUM(
-      CASE
-        WHEN s.target_account = 'APP' THEN (CASE WHEN ca.adjustment_type = 'SHORTAGE' THEN s.amount ELSE -s.amount END)
-        ELSE 0
-      END
-    ), 0)
-  INTO v_resolved_adj_total, v_resolved_adj_atm, v_resolved_adj_cash, v_resolved_adj_app
-  FROM public.cash_adjustment_settlements s
-  JOIN public.cash_adjustments ca ON ca.id = s.cash_adjustment_id
-  WHERE s.shift_id = p_shift_id;
+  SELECT COALESCE(SUM(balance_effect), 0)::BIGINT
+  INTO v_resolved_adj_effect
+  FROM public.cash_adjustment_settlements
+  WHERE shift_id = p_shift_id;
 
-  v_expected_closing := v_opening_total + v_opening_adjustments + v_tx_balance_delta - v_expenses_total + v_resolved_adj_total;
-  v_expected_atm     := v_opening_atm + v_tx_atm_delta + v_resolved_adj_atm;
-  v_expected_cash    := v_opening_cash + v_tx_cash_delta - v_expenses_total + v_resolved_adj_cash;
-  v_expected_app     := v_opening_amanah + v_tx_app_delta + v_resolved_adj_app;
+  v_expected_closing := v_opening_total + v_tx_balance_delta - v_expenses_total + v_resolved_adj_effect;
 
   RETURN jsonb_build_object(
     'shift_id', p_shift_id,
@@ -815,23 +758,16 @@ BEGIN
     'opening_atm_puput', v_opening_atm,
     'opening_cash', v_opening_cash,
     'opening_amanah_bklpk', v_opening_amanah,
-    'opening_adjustments_net', v_opening_adjustments,
     'total_brilink_tx_count', v_tx_count,
     'total_brilink_nominal', v_tx_nominal,
     'total_brilink_net_fee', v_tx_net_fee,
     'net_brilink_cash_flow', v_tx_balance_delta,
-    'atm_delta', v_tx_atm_delta,
-    'cash_delta', v_tx_cash_delta,
-    'app_delta', v_tx_app_delta,
     'total_product_sales', v_sales_total,
     'total_product_gross_profit', v_sales_gross_profit,
     'total_expenses', v_expenses_total,
     'total_cash_purchases', v_cash_purchases_total,
-    'resolved_adjustments_net', v_resolved_adj_total,
-    'expected_closing_balance', v_expected_closing,
-    'expected_atm_puput', v_expected_atm,
-    'expected_cash', v_expected_cash,
-    'expected_amanah_bklpk', v_expected_app
+    'resolved_adjustment_effect', v_resolved_adj_effect,
+    'expected_closing_balance', v_expected_closing
   );
 END;
 $$;
