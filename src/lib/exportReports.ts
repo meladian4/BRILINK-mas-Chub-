@@ -455,6 +455,8 @@ export interface FinalMonthlyReportPDFPayload {
   totalBranchProfitText: string;
   expenseTotalText: string;
   expenseRows: [string, string, string][];
+  openAdjustmentRows?: [string, string, string][];
+  openAdjustmentNetText?: string;
   depositFormulaText: string;
   depositTotalText: string;
   bonusRows: PDFKeyValueRow[];
@@ -610,6 +612,36 @@ export function exportFinalMonthlyReportPDF(payload: FinalMonthlyReportPDFPayloa
     margin: { left: marginX, right: marginX },
   });
   y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 10;
+
+  // Optional: Gantungan Surplus / Minus Belum Diselesaikan
+  if (payload.openAdjustmentRows && payload.openAdjustmentRows.length > 0) {
+    ensureSpace(60);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(180, 83, 9);
+    doc.text('GANTUNGAN SURPLUS / MINUS BELUM DISELESAIKAN', marginX, y + 10);
+    if (payload.openAdjustmentNetText) {
+      doc.text(`Net: ${payload.openAdjustmentNetText}`, marginX + contentW, y + 10, { align: 'right' });
+    }
+    y += 15;
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Keterangan / Remark', 'Tanggal / Jenis', 'Sisa Gantungan']],
+      body: payload.openAdjustmentRows,
+      styles: {
+        fontSize: 7.5,
+        cellPadding: 3,
+        textColor: [30, 41, 59],
+        lineColor: [253, 230, 138],
+        lineWidth: 0.5,
+      },
+      headStyles: { fillColor: [255, 251, 235], textColor: [146, 64, 14], fontStyle: 'bold' },
+      columnStyles: { 2: { halign: 'right', fontStyle: 'bold' } },
+      margin: { left: marginX, right: marginX },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 10;
+  }
 
   // 3. Sisa Laba yang Disetor
   ensureSpace(48);

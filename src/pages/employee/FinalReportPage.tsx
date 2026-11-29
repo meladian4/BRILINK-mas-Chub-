@@ -12,7 +12,7 @@ import {
   getMonthDateRange,
 } from '../../lib/format';
 import { exportFinalMonthlyReportPDF, type PDFKeyValueRow } from '../../lib/exportReports';
-import type { Expense } from '../../types/database';
+import type { CashAdjustment, Expense } from '../../types/database';
 
 interface MonthlyAccountFee {
   employee_id: string;
@@ -53,6 +53,7 @@ export function FinalReportPage() {
   const [selectedMonth, setSelectedMonth] = useState(jakartaCurrentMonth());
   const [summary, setSummary] = useState<BranchMonthlySummary | null>(null);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [openAdjustments, setOpenAdjustments] = useState<CashAdjustment[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [cashbackApp, setCashbackApp] = useState(0);
@@ -64,7 +65,7 @@ export function FinalReportPage() {
     if (!profile?.branch_id) return;
     setLoading(true);
     const { startDate, endDate } = getMonthDateRange(selectedMonth);
-    const [{ data: monthlyRes }, { data: expRes }] = await Promise.all([
+    const [{ data: monthlyRes }, { data: expRes }, { data: adjRes }] = await Promise.all([
       supabase.rpc('rpc_get_branch_monthly_fee_by_account', {
         p_year_month: selectedMonth,
       }),
@@ -76,12 +77,20 @@ export function FinalReportPage() {
         .lte('expense_date', endDate)
         .order('expense_date', { ascending: true })
         .order('created_at', { ascending: true }),
+      supabase
+        .from('cash_adjustments')
+        .select('id, adjustment_type, amount, settled_amount, adjustment_date, remark, status')
+        .eq('branch_id', profile.branch_id)
+        .eq('status', 'OPEN')
+        .order('adjustment_date', { ascending: true })
+        .order('created_at', { ascending: true }),
     ]);
 
     const parsed = (monthlyRes as BranchMonthlySummary) || null;
     setSummary(parsed);
     setCashbackApp(Number(parsed?.branch_total_cashback ?? 0));
     setExpenses((expRes as Expense[]) || []);
+    setOpenAdjustments((adjRes as CashAdjustment[]) || []);
     setDaysInMonth(getDaysInYearMonth(selectedMonth));
     setLoading(false);
   }, [profile?.branch_id, selectedMonth]);
@@ -117,7 +126,15 @@ export function FinalReportPage() {
     const totalAdminBase = accountRows.reduce((s, a) => s + a.baseFee, 0);
     const totalBranchProfit = totalAdminBase + totalExtraFee;
     const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const remainingDeposit = totalBranchProfit - totalExpenses - adminTf;
+
+    const openAdjItems = openAdjustments.map((a) => {
+      const remaining = Math.max(0, Number(a.amount || 0) - Number(a.settled_amount || 0));
+      const signedRemaining = a.adjustment_type === 'MINUS' ? -remaining : remaining;
+      return { ...a, remaining, signedRemaining };
+    });
+    const totalOpenAdjNet = openAdjItems.reduce((s, a) => s + a.signedRemaining, 0);
+
+    const remainingDeposit = totalBranchProfit - totalExpenses - adminTf + totalOpenAdjNet;
     const dailyBranchProfit = Math.round(totalBranchProfit / Math.max(1, daysInMonth));
 
     return {
@@ -127,10 +144,12 @@ export function FinalReportPage() {
       splitPerAdmin,
       totalBranchProfit,
       totalExpenses,
+      openAdjItems,
+      totalOpenAdjNet,
       remainingDeposit,
       dailyBranchProfit,
     };
-  }, [summary, expenses, cashbackApp, adminTf, bonusPerTx, daysInMonth]);
+  }, [summary, expenses, openAdjustments, cashbackApp, adminTf, bonusPerTx, daysInMonth]);
 
   const handleExportPDF = () => {
     const profitRows: PDFKeyValueRow[] = [
@@ -188,6 +207,20 @@ export function FinalReportPage() {
       },
     ];
 
+    const openAdjustmentRows: [string, string, string][] = calc.openAdjItems.map((a) => [
+      a.remark || '-',
+      `${formatDateID(a.adjustment_date)} • ${a.adjustment_type}`,
+      `${a.signedRemaining >= 0 ? '+' : ''}${formatIDR(a.signedRemaining)}`,
+    ]);
+    const openAdjustmentNetText =
+      calc.openAdjItems.length > 0
+        ? `${calc.totalOpenAdjNet >= 0 ? '+' : ''}${formatIDR(calc.totalOpenAdjNet)}`
+        : undefined;
+    const adjFormulaPart =
+      calc.totalOpenAdjNet !== 0
+        ? ` ${calc.totalOpenAdjNet >= 0 ? '+' : '-'} ${formatIDR(Math.abs(calc.totalOpenAdjNet))} (Gantungan)`
+        : '';
+
     exportFinalMonthlyReportPDF({
       branchName,
       monthLabel,
@@ -197,7 +230,9 @@ export function FinalReportPage() {
       totalBranchProfitText: formatIDR(calc.totalBranchProfit),
       expenseTotalText: formatIDR(calc.totalExpenses),
       expenseRows,
-      depositFormulaText: `${formatIDR(calc.totalBranchProfit)} - ${formatIDR(calc.totalExpenses)} - ${formatIDR(adminTf)}`,
+      openAdjustmentRows,
+      openAdjustmentNetText,
+      depositFormulaText: `${formatIDR(calc.totalBranchProfit)} - ${formatIDR(calc.totalExpenses)} - ${formatIDR(adminTf)}${adjFormulaPart}`,
       depositTotalText: formatIDR(calc.remainingDeposit),
       bonusRows,
       dailyProfitRows,
@@ -333,6 +368,45 @@ export function FinalReportPage() {
               )}
             </div>
 
+            {/* Gantungan Surplus / Minus Belum Diselesaikan */}
+            {calc.openAdjItems.length > 0 && (
+              <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Gantungan Surplus / Minus Belum Diselesaikan ({calc.openAdjItems.length})
+                  </span>
+                  <span
+                    className={`text-xs font-extrabold tabular-nums ${
+                      calc.totalOpenAdjNet >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
+                    }`}
+                  >
+                    Net: {calc.totalOpenAdjNet >= 0 ? '+' : ''}
+                    {formatIDR(calc.totalOpenAdjNet)}
+                  </span>
+                </div>
+                <div className="divide-y divide-amber-200/70 rounded-xl border border-amber-200 bg-white px-3 text-xs">
+                  {calc.openAdjItems.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between py-2">
+                      <div>
+                        <div className="font-semibold text-slate-800">{a.remark}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {formatDateID(a.adjustment_date)} • {a.adjustment_type}
+                        </div>
+                      </div>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          a.signedRemaining >= 0 ? 'text-emerald-700' : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {a.signedRemaining >= 0 ? '+' : ''}
+                        {formatIDR(a.signedRemaining)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 3. Sisa Laba yang Disetor */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 shadow-sm">
               <div>
@@ -341,6 +415,12 @@ export function FinalReportPage() {
                 </div>
                 <div className="text-xs text-emerald-800">
                   {formatIDR(calc.totalBranchProfit)} - {formatIDR(calc.totalExpenses)} - {formatIDR(adminTf)}
+                  {calc.totalOpenAdjNet !== 0 && (
+                    <span>
+                      {' '}
+                      {calc.totalOpenAdjNet >= 0 ? '+' : '-'} {formatIDR(Math.abs(calc.totalOpenAdjNet))} (Gantungan)
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="text-xl font-extrabold tabular-nums text-[#16A34A]">
