@@ -35,7 +35,7 @@ const ALLOWED_TABLES = new Set([
   'inventory_purchase_items', 'inventory_movements', 'product_prices',
   'product_price_history', 'sales', 'sale_items', 'operational_notifications',
   'audit_logs', 'monthly_reports', 'daily_branch_summaries', 'cash_adjustments',
-  'cash_adjustment_settlements',
+  'cash_adjustment_settlements', 'store_drawers', 'store_drawer_movements',
 ]);
 
 const ALLOWED_RPCS = new Set([
@@ -43,7 +43,8 @@ const ALLOWED_RPCS = new Set([
   'rpc_open_shift', 'rpc_get_shift_reconciliation', 'rpc_close_shift', 'rpc_confirm_handover',
   'rpc_create_expense', 'rpc_create_fee_record', 'rpc_create_product',
   'rpc_record_inventory_purchase', 'rpc_record_stock_adjustment', 'rpc_set_product_price',
-  'rpc_create_sale', 'rpc_toggle_user_active', 'rpc_get_financial_summary',
+  'rpc_create_sale', 'rpc_reverse_sale', 'rpc_adjust_store_drawer', 'rpc_deposit_store_drawer',
+  'rpc_toggle_user_active', 'rpc_get_financial_summary',
   'rpc_get_db_monitoring_stats', 'rpc_create_cash_adjustment', 'rpc_resolve_cash_adjustment',
   'rpc_get_branch_monthly_fee_by_account',
 ]);
@@ -156,6 +157,10 @@ const RELATIONS: Record<string, Record<string, RelDef>> = {
   audit_logs: {
     user: { table: 'user_profiles', localCol: 'user_id', foreignCol: 'id', many: false },
     branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
+  },
+  store_drawer_movements: {
+    branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
+    employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
   },
 };
 
