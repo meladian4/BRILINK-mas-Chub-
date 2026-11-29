@@ -4,12 +4,17 @@ import { supabase } from '../../lib/supabase';
 import { formatDateTimeID, formatIDR } from '../../lib/format';
 import type { AuditLog, Branch } from '../../types/database';
 
+const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
+
 export function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('ALL');
   const [mode, setMode] = useState<'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL'>('REVERSAL_EDIT');
   const [actionFilter, setActionFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [totalCount, setTotalCount] = useState(0);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   useEffect(() => {
@@ -19,25 +24,40 @@ export function AdminAuditLogsPage() {
   }, []);
 
   const loadLogs = useCallback(async () => {
-    let q = supabase
-      .from('audit_logs')
-      .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)')
-      .order('created_at', { ascending: false })
-      .limit(mode === 'ALL' ? 100 : 300);
-    if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
-    if (mode === 'REVERSAL_ONLY') {
-      q = q.ilike('action', '%REVERSAL%');
-    }
-    if (actionFilter.trim()) q = q.ilike('action', `%${actionFilter.trim()}%`);
-    const { data } = await q;
-    let rows = (data as AuditLog[]) || [];
     if (mode === 'REVERSAL_EDIT') {
-      rows = rows.filter((l) =>
+      let q = supabase
+        .from('audit_logs')
+        .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
+      if (actionFilter.trim()) q = q.ilike('action', `%${actionFilter.trim()}%`);
+      const { data } = await q;
+      const filtered = ((data as AuditLog[]) || []).filter((l) =>
         /(REVERSAL|CHANGED|EDIT|UPDATE|ADJUST)/i.test(l.action || '')
       );
+      setTotalCount(filtered.length);
+      const from = page * pageSize;
+      setLogs(filtered.slice(from, from + pageSize));
+      return;
     }
-    setLogs(rows.slice(0, 100));
-  }, [branchId, mode, actionFilter]);
+
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    let q = supabase
+      .from('audit_logs')
+      .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)', {
+        count: 'exact',
+      })
+      .order('created_at', { ascending: false })
+      .range(from, to);
+    if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
+    if (mode === 'REVERSAL_ONLY') q = q.ilike('action', '%REVERSAL%');
+    if (actionFilter.trim()) q = q.ilike('action', `%${actionFilter.trim()}%`);
+    const { data, count } = await q;
+    setLogs((data as AuditLog[]) || []);
+    setTotalCount(count ?? 0);
+  }, [branchId, mode, actionFilter, page, pageSize]);
 
   useEffect(() => {
     loadLogs();
@@ -49,7 +69,10 @@ export function AdminAuditLogsPage() {
         <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <select
             value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
+            onChange={(e) => {
+              setBranchId(e.target.value);
+              setPage(0);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
           >
             <option value="ALL">Semua Cabang</option>
@@ -59,7 +82,10 @@ export function AdminAuditLogsPage() {
           </select>
           <select
             value={mode}
-            onChange={(e) => setMode(e.target.value as 'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL')}
+            onChange={(e) => {
+              setMode(e.target.value as 'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL');
+              setPage(0);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
           >
             <option value="REVERSAL_EDIT">Reversal &amp; Edit Saja</option>
@@ -69,7 +95,10 @@ export function AdminAuditLogsPage() {
           <input
             type="text"
             value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
+            onChange={(e) => {
+              setActionFilter(e.target.value);
+              setPage(0);
+            }}
             placeholder="Filter aksi (misal: REVERSAL, PRICE, ADJUST)..."
             className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
@@ -137,6 +166,46 @@ export function AdminAuditLogsPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Pagination */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>Tampilkan:</span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(0);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+            >
+              {PAGE_SIZE_OPTIONS.map((sz) => (
+                <option key={sz} value={sz}>{sz} / hal</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+            >
+              Sebelumnya
+            </button>
+            <span className="text-xs text-slate-600">
+              Hal {page + 1} / {Math.max(1, Math.ceil(totalCount / pageSize))} ({totalCount} data)
+            </span>
+            <button
+              type="button"
+              disabled={(page + 1) * pageSize >= totalCount}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+            >
+              Berikutnya
+            </button>
           </div>
         </div>
       </div>
