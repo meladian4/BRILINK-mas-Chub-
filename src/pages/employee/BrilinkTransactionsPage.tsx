@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RotateCcw, PlusCircle, History, Search, CheckCircle2 } from 'lucide-react';
+import { RotateCcw, PlusCircle, History, Search, CheckCircle2, Pencil } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -75,6 +75,20 @@ export function BrilinkTransactionsPage() {
   const [reversalTarget, setReversalTarget] = useState<BrilinkTransaction | null>(null);
   const [reversalReason, setReversalReason] = useState('');
   const [reversing, setReversing] = useState(false);
+
+  // Edit modal & Edit detail trail modal state
+  const [editTarget, setEditTarget] = useState<BrilinkTransaction | null>(null);
+  const [editTypeId, setEditTypeId] = useState('');
+  const [editNominal, setEditNominal] = useState(0);
+  const [editCustomerFee, setEditCustomerFee] = useState(0);
+  const [editExternalFee, setEditExternalFee] = useState(0);
+  const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [editBalanceAccount, setEditBalanceAccount] = useState<'ATM_PUPUT' | 'AMANAH_BKLPK'>('ATM_PUPUT');
+  const [editRefNumber, setEditRefNumber] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<BrilinkTransaction | null>(null);
 
   useEffect(() => {
     supabase
@@ -242,6 +256,51 @@ export function BrilinkTransactionsPage() {
       loadHistory();
     }
     setReversing(false);
+  };
+
+  const openEditModal = (tx: BrilinkTransaction) => {
+    setEditTarget(tx);
+    setEditTypeId(tx.transaction_type_id);
+    setEditNominal(tx.nominal);
+    setEditCustomerFee(tx.customer_fee);
+    setEditExternalFee(tx.external_fee);
+    setEditPaymentMethod(tx.payment_method);
+    setEditBalanceAccount(tx.balance_account === 'AMANAH_BKLPK' ? 'AMANAH_BKLPK' : 'ATM_PUPUT');
+    setEditRefNumber(tx.reference_number || '');
+    setEditNotes(tx.notes || '');
+    setEditReason('');
+  };
+
+  const handleConfirmEdit = async () => {
+    if (!editTarget || !editReason.trim()) return;
+    setEditing(true);
+    setFeedback(null);
+
+    const { error } = await supabase.rpc('rpc_edit_brilink_transaction', {
+      p_tx_id: editTarget.id,
+      p_transaction_type_id: editTypeId,
+      p_nominal: editNominal,
+      p_customer_fee: editCustomerFee,
+      p_external_fee: editExternalFee,
+      p_payment_method: editPaymentMethod,
+      p_balance_account: editBalanceAccount,
+      p_reference_number: editRefNumber.trim(),
+      p_notes: editNotes.trim(),
+      p_edit_reason: editReason.trim(),
+    });
+
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: 'Transaksi BRILink berhasil diedit. Saldo masing-masing pos & jejak audit sudah diperbarui.',
+      });
+      setEditTarget(null);
+      setEditReason('');
+      loadHistory();
+    }
+    setEditing(false);
   };
 
   return (
@@ -510,7 +569,19 @@ export function BrilinkTransactionsPage() {
                             {tx.reference_number ? ` • Ref: ${tx.reference_number}` : ''}
                           </div>
                         </div>
-                        <StatusBadge status={tx.status} />
+                        <div className="flex items-center gap-1.5">
+                          {tx.edited_at && (
+                            <button
+                              type="button"
+                              onClick={() => setDetailTarget(tx)}
+                              className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 transition hover:bg-amber-200"
+                            >
+                              <History className="h-3 w-3" />
+                              DIEDIT • Lihat Detail
+                            </button>
+                          )}
+                          <StatusBadge status={tx.status} />
+                        </div>
                       </div>
 
                       <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
@@ -550,7 +621,15 @@ export function BrilinkTransactionsPage() {
                       )}
 
                       {tx.status === 'SUCCESS' && !alreadyReversed && (
-                        <div className="mt-3 flex justify-end">
+                        <div className="mt-3 flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(tx)}
+                            disabled={!isOnline}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -721,6 +800,182 @@ export function BrilinkTransactionsPage() {
               >
                 {reversing ? 'Memproses...' : 'Simpan Reversal'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Transaction Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4">
+          <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <Pencil className="h-4 w-4 text-blue-600" />
+              Edit Transaksi BRILink
+            </div>
+            <p className="text-xs text-slate-500">
+              Saldo ATM, Cash, dan Aplikasi akan otomatis dihitung ulang sesuai angka baru. Perubahan tercatat di Log Audit.
+            </p>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">Jenis Transaksi</label>
+              <select
+                value={editTypeId}
+                onChange={(e) => setEditTypeId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                {types.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </div>
+            <CurrencyInput label="Nominal Transaksi" value={editNominal} onChange={setEditNominal} required />
+            <div className="grid grid-cols-2 gap-2.5">
+              <CurrencyInput label="Biaya Admin" value={editCustomerFee} onChange={setEditCustomerFee} />
+              <CurrencyInput label="Biaya Bank" value={editExternalFee} onChange={setEditExternalFee} />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Metode Bayar</label>
+                <select
+                  value={editPaymentMethod}
+                  onChange={(e) => setEditPaymentMethod(e.target.value as PaymentMethod)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="CASH">Tunai (Cash)</option>
+                  <option value="TRANSFER">Transfer</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Pos Saldo</label>
+                <select
+                  value={editBalanceAccount}
+                  onChange={(e) => setEditBalanceAccount(e.target.value as 'ATM_PUPUT' | 'AMANAH_BKLPK')}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="ATM_PUPUT">ATM</option>
+                  <option value="AMANAH_BKLPK">Aplikasi</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">No. Referensi</label>
+                <input
+                  type="text"
+                  value={editRefNumber}
+                  onChange={(e) => setEditRefNumber(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Catatan</label>
+                <input
+                  type="text"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Alasan Edit <span className="text-red-600">*</span>
+              </label>
+              <input
+                type="text"
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="Contoh: Salah ketik nominal / salah pilih pos"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+              <span className="text-slate-600">Fee Bersih Baru</span>
+              <strong className="tabular-nums text-emerald-700">
+                {formatIDR(editCustomerFee - editExternalFee)}
+              </strong>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={editing || !editReason.trim() || !isOnline}
+                onClick={handleConfirmEdit}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {editing ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Trail Detail Modal */}
+      {detailTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4">
+          <div className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <History className="h-4 w-4 text-amber-600" />
+                Detail Jejak Edit Transaksi
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
+              {(detailTarget.edit_history && detailTarget.edit_history.length > 0
+                ? [...detailTarget.edit_history].reverse()
+                : [
+                    {
+                      edited_at: detailTarget.edited_at || detailTarget.transaction_at,
+                      edited_by_name: detailTarget.employee?.full_name || '-',
+                      reason: detailTarget.edit_reason || '-',
+                      before: {},
+                      after: {},
+                    },
+                  ]
+              ).map((entry, idx) => (
+                <div key={idx} className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="font-bold text-slate-900">
+                      {entry.edited_by_name || 'Karyawan'}
+                    </span>
+                    <span className="text-slate-500">{formatDateTimeID(entry.edited_at)}</span>
+                  </div>
+                  <div className="font-medium text-amber-900">Alasan: {entry.reason}</div>
+                  {entry.before && entry.after && Object.keys(entry.before).length > 0 && (
+                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-white p-2.5 text-[11px]">
+                      <div className="space-y-0.5 text-slate-500">
+                        <div className="font-bold uppercase text-slate-400">Sebelum</div>
+                        <div>Jenis: {String(entry.before.transaction_type || '-')}</div>
+                        <div>Nominal: {formatIDR(Number(entry.before.nominal || 0))}</div>
+                        <div>Admin/Bank: {formatIDR(Number(entry.before.customer_fee || 0))} / {formatIDR(Number(entry.before.external_fee || 0))}</div>
+                        <div>Fee Bersih: {formatIDR(Number(entry.before.net_fee || 0))}</div>
+                        <div>Pos: {String(entry.before.balance_account || '-')} ({String(entry.before.payment_method || '-')})</div>
+                      </div>
+                      <div className="space-y-0.5 text-slate-800">
+                        <div className="font-bold uppercase text-emerald-700">Sesudah</div>
+                        <div>Jenis: <strong>{String(entry.after.transaction_type || '-')}</strong></div>
+                        <div>Nominal: <strong>{formatIDR(Number(entry.after.nominal || 0))}</strong></div>
+                        <div>Admin/Bank: <strong>{formatIDR(Number(entry.after.customer_fee || 0))} / {formatIDR(Number(entry.after.external_fee || 0))}</strong></div>
+                        <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(entry.after.net_fee || 0))}</strong></div>
+                        <div>Pos: <strong>{String(entry.after.balance_account || '-')} ({String(entry.after.payment_method || '-')})</strong></div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </div>

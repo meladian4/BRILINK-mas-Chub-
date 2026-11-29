@@ -39,7 +39,7 @@ const ALLOWED_TABLES = new Set([
 ]);
 
 const ALLOWED_RPCS = new Set([
-  'rpc_log_auth_event', 'rpc_create_brilink_transaction', 'rpc_reverse_brilink_transaction',
+  'rpc_log_auth_event', 'rpc_create_brilink_transaction', 'rpc_edit_brilink_transaction', 'rpc_reverse_brilink_transaction',
   'rpc_open_shift', 'rpc_get_shift_reconciliation', 'rpc_close_shift', 'rpc_confirm_handover',
   'rpc_create_expense', 'rpc_create_fee_record', 'rpc_create_product',
   'rpc_record_inventory_purchase', 'rpc_record_stock_adjustment', 'rpc_set_product_price',

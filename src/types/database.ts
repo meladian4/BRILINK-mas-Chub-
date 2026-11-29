@@ -58,12 +58,23 @@ export interface BrilinkTransaction {
   cash_out: number;
   balance_delta: number;
   payment_method: PaymentMethod;
+  balance_account?: 'ATM_PUPUT' | 'AMANAH_BKLPK';
   status: TxStatus;
   failure_reason: string;
   notes: string;
   idempotency_key: string;
   transaction_at: string;
   transaction_date: string;
+  edited_at?: string | null;
+  edit_reason?: string | null;
+  edit_history?: Array<{
+    edited_at: string;
+    edited_by?: string;
+    edited_by_name?: string;
+    reason: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  }> | null;
   transaction_type?: { code: string; name: string; category: string } | null;
   employee?: { full_name: string; username: string } | null;
   branch?: { code: string; name: string } | null;

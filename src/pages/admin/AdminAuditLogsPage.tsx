@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { supabase } from '../../lib/supabase';
-import { formatDateTimeID } from '../../lib/format';
+import { formatDateTimeID, formatIDR } from '../../lib/format';
 import type { AuditLog, Branch } from '../../types/database';
 
 export function AdminAuditLogsPage() {
@@ -10,6 +10,7 @@ export function AdminAuditLogsPage() {
   const [branchId, setBranchId] = useState('ALL');
   const [mode, setMode] = useState<'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL'>('REVERSAL_EDIT');
   const [actionFilter, setActionFilter] = useState('');
+  const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   useEffect(() => {
     supabase.from('branches').select('*').order('code').then(({ data }) => {
@@ -102,7 +103,12 @@ export function AdminAuditLogsPage() {
                       l.action.includes('UPDATE') ||
                       l.action.includes('ADJUST');
                     return (
-                      <tr key={l.id} className="hover:bg-slate-50">
+                      <tr
+                        key={l.id}
+                        onClick={() => setSelectedLog(l)}
+                        className="cursor-pointer hover:bg-slate-50"
+                        title="Klik untuk lihat detail"
+                      >
                         <td className="px-4 py-3 text-slate-600">{formatDateTimeID(l.created_at)}</td>
                         <td className="px-3 py-3">
                           <div className="font-bold text-slate-900">{l.user?.full_name || 'Sistem'}</div>
@@ -134,6 +140,76 @@ export function AdminAuditLogsPage() {
           </div>
         </div>
       </div>
+
+      {selectedLog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={() => setSelectedLog(null)}
+        >
+          <div
+            className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Detail Log Audit</h3>
+                <p className="text-xs text-slate-500">
+                  {formatDateTimeID(selectedLog.created_at)} • {selectedLog.user?.full_name || 'Sistem'} ({selectedLog.branch?.name || 'Pusat'})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedLog(null)}
+                className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="inline-block rounded bg-slate-100 px-2.5 py-1 font-mono text-xs font-bold text-slate-800">
+              {selectedLog.action}
+            </div>
+            {(() => {
+              const d = (selectedLog.details || {}) as Record<string, unknown>;
+              const before = d.before as Record<string, unknown> | undefined;
+              const after = d.after as Record<string, unknown> | undefined;
+              if (before && after) {
+                return (
+                  <div className="space-y-2.5 text-xs">
+                    {Boolean(d.reason) && (
+                      <div className="rounded-lg bg-amber-50 px-3 py-2 font-medium text-amber-900">
+                        Alasan: {String(d.reason)}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="space-y-1 text-slate-600">
+                        <div className="font-bold uppercase text-slate-400">Sebelum</div>
+                        <div>Jenis: {String(before.transaction_type || '-')}</div>
+                        <div>Nominal: {formatIDR(Number(before.nominal || 0))}</div>
+                        <div>Admin/Bank: {formatIDR(Number(before.customer_fee || 0))} / {formatIDR(Number(before.external_fee || 0))}</div>
+                        <div>Fee Bersih: {formatIDR(Number(before.net_fee || 0))}</div>
+                        <div>Pos: {String(before.balance_account || '-')} ({String(before.payment_method || '-')})</div>
+                      </div>
+                      <div className="space-y-1 text-slate-900">
+                        <div className="font-bold uppercase text-emerald-700">Sesudah</div>
+                        <div>Jenis: <strong>{String(after.transaction_type || '-')}</strong></div>
+                        <div>Nominal: <strong>{formatIDR(Number(after.nominal || 0))}</strong></div>
+                        <div>Admin/Bank: <strong>{formatIDR(Number(after.customer_fee || 0))} / {formatIDR(Number(after.external_fee || 0))}</strong></div>
+                        <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong></div>
+                        <div>Pos: <strong>{String(after.balance_account || '-')} ({String(after.payment_method || '-')})</strong></div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-slate-100">
+                  {JSON.stringify(selectedLog.details, null, 2)}
+                </pre>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 }
