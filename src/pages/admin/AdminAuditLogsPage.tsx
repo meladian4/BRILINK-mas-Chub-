@@ -8,6 +8,7 @@ export function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('ALL');
+  const [mode, setMode] = useState<'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL'>('REVERSAL_EDIT');
   const [actionFilter, setActionFilter] = useState('');
 
   useEffect(() => {
@@ -21,12 +22,21 @@ export function AdminAuditLogsPage() {
       .from('audit_logs')
       .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)')
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(mode === 'ALL' ? 100 : 300);
     if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
+    if (mode === 'REVERSAL_ONLY') {
+      q = q.ilike('action', '%REVERSAL%');
+    }
     if (actionFilter.trim()) q = q.ilike('action', `%${actionFilter.trim()}%`);
     const { data } = await q;
-    setLogs((data as AuditLog[]) || []);
-  }, [branchId, actionFilter]);
+    let rows = (data as AuditLog[]) || [];
+    if (mode === 'REVERSAL_EDIT') {
+      rows = rows.filter((l) =>
+        /(REVERSAL|CHANGED|EDIT|UPDATE|ADJUST)/i.test(l.action || '')
+      );
+    }
+    setLogs(rows.slice(0, 100));
+  }, [branchId, mode, actionFilter]);
 
   useEffect(() => {
     loadLogs();
@@ -46,11 +56,20 @@ export function AdminAuditLogsPage() {
               <option key={b.id} value={b.id}>{b.name}</option>
             ))}
           </select>
+          <select
+            value={mode}
+            onChange={(e) => setMode(e.target.value as 'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL')}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+          >
+            <option value="REVERSAL_EDIT">Reversal &amp; Edit Saja</option>
+            <option value="REVERSAL_ONLY">Reversal Saja</option>
+            <option value="ALL">Semua Aktivitas</option>
+          </select>
           <input
             type="text"
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
-            placeholder="Filter aksi (misal: REVERSAL, PRICE, SHIFT)..."
+            placeholder="Filter aksi (misal: REVERSAL, PRICE, ADJUST)..."
             className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
@@ -68,24 +87,48 @@ export function AdminAuditLogsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {logs.map((l) => (
-                  <tr key={l.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 text-slate-600">{formatDateTimeID(l.created_at)}</td>
-                    <td className="px-3 py-3">
-                      <div className="font-bold text-slate-900">{l.user?.full_name || 'Sistem'}</div>
-                      <div className="text-[11px] text-slate-400">@{l.user?.username || '-'}</div>
-                    </td>
-                    <td className="px-3 py-3">{l.branch?.name || 'Pusat'}</td>
-                    <td className="px-3 py-3">
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800">
-                        {l.action}
-                      </span>
-                    </td>
-                    <td className="max-w-md truncate px-3 py-3 font-mono text-[11px] text-slate-600">
-                      {JSON.stringify(l.details)}
+                {logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                      Belum ada log audit yang sesuai filter.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  logs.map((l) => {
+                    const isReversal = l.action.includes('REVERSAL');
+                    const isEdit =
+                      l.action.includes('CHANGED') ||
+                      l.action.includes('EDIT') ||
+                      l.action.includes('UPDATE') ||
+                      l.action.includes('ADJUST');
+                    return (
+                      <tr key={l.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 text-slate-600">{formatDateTimeID(l.created_at)}</td>
+                        <td className="px-3 py-3">
+                          <div className="font-bold text-slate-900">{l.user?.full_name || 'Sistem'}</div>
+                          <div className="text-[11px] text-slate-400">@{l.user?.username || '-'}</div>
+                        </td>
+                        <td className="px-3 py-3">{l.branch?.name || 'Pusat'}</td>
+                        <td className="px-3 py-3">
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
+                              isReversal
+                                ? 'bg-red-100 text-red-700'
+                                : isEdit
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-800'
+                            }`}
+                          >
+                            {l.action}
+                          </span>
+                        </td>
+                        <td className="max-w-md break-all px-3 py-3 font-mono text-[11px] text-slate-600">
+                          {JSON.stringify(l.details)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
