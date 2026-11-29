@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Check, FileDown } from 'lucide-react';
+import { FileDown } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
-import { AlertBanner } from '../../components/AlertBanner';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -60,7 +59,6 @@ export function FinalReportPage() {
   const [adminTf, setAdminTf] = useState(4000);
   const [bonusPerTx, setBonusPerTx] = useState(300);
   const [daysInMonth, setDaysInMonth] = useState(() => getDaysInYearMonth(jakartaCurrentMonth()));
-  const [copied, setCopied] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!profile?.branch_id) return;
@@ -133,45 +131,6 @@ export function FinalReportPage() {
       dailyBranchProfit,
     };
   }, [summary, expenses, cashbackApp, adminTf, bonusPerTx, daysInMonth]);
-
-  const buildWhatsAppText = () => {
-    const lines: string[] = [
-      `*Format Laporan Akhir*`,
-      `Bulan ${monthLabel}`,
-      `# ${branchName.toUpperCase()}`,
-      ``,
-      `- Laba ${branchName} BRILink ${formatIDR(calc.totalBranchProfit)}`,
-      ...calc.accountRows.map((a) => `- Laba ${a.full_name} ${formatIDR(a.baseFee)}`),
-      `- Fee BRI ${formatIDR(calc.feeBri)} + Cashback Aplikasi ${formatIDR(cashbackApp)} (dibagi ${Math.max(1, calc.accountRows.length)}) = ${formatIDR(calc.splitPerAdmin)}`,
-      ...calc.accountRows.map((a) => `- Total laba ${a.full_name} ${formatIDR(a.totalWithSplit)}`),
-      ``,
-      `Rincian Pengeluaran:`,
-      ...(expenses.length > 0
-        ? expenses.map((e) => `- ${e.description} : ${formatIDR(e.amount)}`)
-        : [`- Belum ada pengeluaran`]),
-      ``,
-      `Total pengeluaran : ${formatIDR(calc.totalExpenses)}`,
-      ``,
-      `- Sisa laba yg disetor = ${formatIDR(calc.totalBranchProfit)} - ${formatIDR(calc.totalExpenses)} - ${formatIDR(adminTf)} = ${formatIDR(calc.remainingDeposit)}`,
-      ``,
-      ...calc.accountRows.map(
-        (a) => `- Transaksi ${a.full_name} = ${formatNumber(a.tx_count)} x ${bonusPerTx} = ${formatIDR(a.bonus)}`
-      ),
-      ...calc.accountRows.map((a) => `- Laba harian ${a.full_name} ${formatIDR(a.dailyProfit)}`),
-      `- *Laba harian ${branchName}* ${formatIDR(calc.dailyBranchProfit)}`,
-    ];
-    return lines.join('\n');
-  };
-
-  const handleCopyWA = async () => {
-    try {
-      await navigator.clipboard.writeText(buildWhatsAppText());
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
 
   const handleExportPDF = () => {
     const profitRows: PDFKeyValueRow[] = [
@@ -249,10 +208,6 @@ export function FinalReportPage() {
   return (
     <EmployeeLayout title="Laporan Akhir Bulanan">
       <div className="space-y-4">
-        {copied && (
-          <AlertBanner type="success" message="Format Laporan Akhir berhasil disalin ke clipboard (siap paste ke WhatsApp)." />
-        )}
-
         {/* Filter & Adjustable Parameters */}
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -428,25 +383,15 @@ export function FinalReportPage() {
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={handleCopyWA}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#2563EB] bg-white py-3.5 text-sm font-extrabold text-[#2563EB] hover:bg-blue-50"
-              >
-                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                {copied ? 'Tersalin!' : 'Copy Format WhatsApp'}
-              </button>
-              <button
-                type="button"
-                onClick={handleExportPDF}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#102A56] py-3.5 text-sm font-extrabold text-white hover:bg-[#193B75]"
-              >
-                <FileDown className="h-4 w-4" />
-                Cetak PDF Laporan Akhir
-              </button>
-            </div>
+            {/* Action Button */}
+            <button
+              type="button"
+              onClick={handleExportPDF}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#102A56] py-3.5 text-sm font-extrabold text-white hover:bg-[#193B75]"
+            >
+              <FileDown className="h-4 w-4" />
+              Cetak PDF Laporan Akhir
+            </button>
           </>
         )}
       </div>
