@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -69,6 +69,7 @@ export function ProductSalesPage() {
   const [depositAmount, setDepositAmount] = useState(0);
   const [depositNotes, setDepositNotes] = useState('');
   const [depositing, setDepositing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'catalog' | 'history'>('catalog');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -361,7 +362,31 @@ export function ProductSalesPage() {
           />
         )}
 
-        {/* Product Grid */}
+        {/* Tabs: Pilih Produk Cabang vs Riwayat Penjualan */}
+        <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-200/80 p-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog')}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+              activeTab === 'catalog' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            <ShoppingBag className="h-4 w-4" /> Pilih Produk Cabang
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('history')}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+              activeTab === 'history' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            <History className="h-4 w-4" /> Penjualan ({activeSales.length})
+          </button>
+        </div>
+
+        {activeTab === 'catalog' ? (
+          <>
+            {/* Product Grid */}
         <div className="space-y-2.5">
           <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
             Pilih Produk Cabang
@@ -467,9 +492,10 @@ export function ProductSalesPage() {
             </button>
           </div>
         )}
-
-        {/* Sales History by Date / Month / Custom */}
-        {(() => {
+          </>
+        ) : (
+        /* Sales History by Date / Month / Custom */
+        (() => {
           const range = resolveDateRange(dateFilter);
           return (
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -547,7 +573,8 @@ export function ProductSalesPage() {
               )}
             </div>
           );
-        })()}
+        })()
+        )}
 
         {reversalTarget && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
