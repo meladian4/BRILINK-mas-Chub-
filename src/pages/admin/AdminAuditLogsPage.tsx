@@ -187,7 +187,7 @@ export function AdminAuditLogsPage() {
                         <div>Nominal: {formatIDR(Number(before.nominal || 0))}</div>
                         <div>Admin/Bank: {formatIDR(Number(before.customer_fee || 0))} / {formatIDR(Number(before.external_fee || 0))}</div>
                         <div>Fee Bersih: {formatIDR(Number(before.net_fee || 0))}</div>
-                        <div>Pos: {String(before.balance_account || '-')} ({String(before.payment_method || '-')})</div>
+                        <div>Pos: {String(before.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(before.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</div>
                       </div>
                       <div className="space-y-1 text-slate-900">
                         <div className="font-bold uppercase text-emerald-700">Sesudah</div>
@@ -195,7 +195,7 @@ export function AdminAuditLogsPage() {
                         <div>Nominal: <strong>{formatIDR(Number(after.nominal || 0))}</strong></div>
                         <div>Admin/Bank: <strong>{formatIDR(Number(after.customer_fee || 0))} / {formatIDR(Number(after.external_fee || 0))}</strong></div>
                         <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong></div>
-                        <div>Pos: <strong>{String(after.balance_account || '-')} ({String(after.payment_method || '-')})</strong></div>
+                        <div>Pos: <strong>{String(after.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(after.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</strong></div>
                       </div>
                     </div>
                   </div>

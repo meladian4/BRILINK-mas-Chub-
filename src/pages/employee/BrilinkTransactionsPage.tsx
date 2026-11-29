@@ -303,6 +303,12 @@ export function BrilinkTransactionsPage() {
     setEditing(false);
   };
 
+  const formatPosLabel = (acct: unknown, method: unknown, adminName: string) => {
+    const pos = String(acct || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${adminName}`;
+    const pay = String(method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai';
+    return `${pos} (${pay})`;
+  };
+
   return (
     <EmployeeLayout title="Transaksi BRILink">
       <div className="space-y-4">
@@ -554,7 +560,13 @@ export function BrilinkTransactionsPage() {
               <div className="space-y-2.5">
                 {transactions.map((tx) => {
                   const alreadyReversed = Boolean(tx.reversal && tx.reversal.length > 0);
-                  return (
+                  const formatPosLabel = (acct: unknown, method: unknown, adminName: string) => {
+    const pos = String(acct || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${adminName}`;
+    const pay = String(method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai';
+    return `${pos} (${pay})`;
+  };
+
+  return (
                     <div
                       key={tx.id}
                       className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
@@ -622,14 +634,16 @@ export function BrilinkTransactionsPage() {
 
                       {tx.status === 'SUCCESS' && !alreadyReversed && (
                         <div className="mt-3 flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(tx)}
-                            disabled={!isOnline}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
-                          >
-                            <Pencil className="h-3.5 w-3.5" /> Edit
-                          </button>
+                          {!tx.edited_at && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(tx)}
+                              disabled={!isOnline}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -962,7 +976,7 @@ export function BrilinkTransactionsPage() {
                         <div>Nominal: {formatIDR(Number(entry.before.nominal || 0))}</div>
                         <div>Admin/Bank: {formatIDR(Number(entry.before.customer_fee || 0))} / {formatIDR(Number(entry.before.external_fee || 0))}</div>
                         <div>Fee Bersih: {formatIDR(Number(entry.before.net_fee || 0))}</div>
-                        <div>Pos: {String(entry.before.balance_account || '-')} ({String(entry.before.payment_method || '-')})</div>
+                        <div>Pos: {formatPosLabel(entry.before.balance_account, entry.before.payment_method, detailTarget.employee?.full_name || profile?.full_name || 'Admin')}</div>
                       </div>
                       <div className="space-y-0.5 text-slate-800">
                         <div className="font-bold uppercase text-emerald-700">Sesudah</div>
@@ -970,7 +984,7 @@ export function BrilinkTransactionsPage() {
                         <div>Nominal: <strong>{formatIDR(Number(entry.after.nominal || 0))}</strong></div>
                         <div>Admin/Bank: <strong>{formatIDR(Number(entry.after.customer_fee || 0))} / {formatIDR(Number(entry.after.external_fee || 0))}</strong></div>
                         <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(entry.after.net_fee || 0))}</strong></div>
-                        <div>Pos: <strong>{String(entry.after.balance_account || '-')} ({String(entry.after.payment_method || '-')})</strong></div>
+                        <div>Pos: <strong>{formatPosLabel(entry.after.balance_account, entry.after.payment_method, detailTarget.employee?.full_name || profile?.full_name || 'Admin')}</strong></div>
                       </div>
                     </div>
                   )}

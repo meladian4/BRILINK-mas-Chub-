@@ -84,6 +84,10 @@ BEGIN
     RAISE EXCEPTION 'Hanya transaksi berstatus BERHASIL yang dapat diedit.';
   END IF;
 
+  IF v_tx.edited_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Transaksi ini sudah pernah diedit 1 kali dan tidak dapat diedit lagi.';
+  END IF;
+
   IF EXISTS (
     SELECT 1 FROM public.brilink_reversals WHERE original_transaction_id = p_tx_id
   ) THEN
