@@ -1,23 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Tag, History, Wallet, ArrowUpCircle } from 'lucide-react';
+import { Wallet, ArrowUpCircle } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
 import { supabase } from '../../lib/supabase';
 import { useOnline } from '../../contexts/OnlineContext';
 import { formatIDR, formatDateTimeID } from '../../lib/format';
-import type { Branch, ProductWithDetails } from '../../types/database';
-
-interface PriceHistoryRow {
-  id: string;
-  old_price: number | null;
-  new_price: number;
-  reason: string;
-  changed_at: string;
-  product?: { name: string } | null;
-  branch?: { name: string } | null;
-  changer?: { full_name: string } | null;
-}
+import type { Branch } from '../../types/database';
 
 interface StoreDrawerRow {
   branch_id: string;
@@ -42,12 +31,6 @@ export function AdminPricesStockPage() {
   const { isOnline } = useOnline();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('ALL');
-  const [products, setProducts] = useState<ProductWithDetails[]>([]);
-  const [history, setHistory] = useState<PriceHistoryRow[]>([]);
-  const [editTarget, setEditTarget] = useState<ProductWithDetails | null>(null);
-  const [newPrice, setNewPrice] = useState(0);
-  const [reason, setReason] = useState('');
-  const [saving, setSaving] = useState(false);
   const [drawers, setDrawers] = useState<StoreDrawerRow[]>([]);
   const [drawerMovements, setDrawerMovements] = useState<StoreDrawerMovementRow[]>([]);
   const [drawerModal, setDrawerModal] = useState<{
@@ -67,19 +50,6 @@ export function AdminPricesStockPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    let pq = supabase
-      .from('products')
-      .select(
-        '*, branch:branches(code, name), category:product_categories(id, name, report_group), base_unit:product_units!products_base_unit_id_fkey(id, code, name), selling_unit:product_units!products_selling_unit_id_fkey(id, code, name), inventory_balances(stock_base, avg_cost_base, total_value), product_prices(selling_price, updated_at)'
-      )
-      .order('name');
-
-    let hq = supabase
-      .from('product_price_history')
-      .select('*, product:products(name), branch:branches(name), changer:user_profiles(full_name)')
-      .order('changed_at', { ascending: false })
-      .limit(30);
-
     let dq = supabase.from('store_drawers').select('branch_id, balance, updated_at');
     let dmq = supabase
       .from('store_drawer_movements')
@@ -88,15 +58,11 @@ export function AdminPricesStockPage() {
       .limit(25);
 
     if (branchId !== 'ALL') {
-      pq = pq.eq('branch_id', branchId);
-      hq = hq.eq('branch_id', branchId);
       dq = dq.eq('branch_id', branchId);
       dmq = dmq.eq('branch_id', branchId);
     }
 
-    const [{ data: p }, { data: h }, { data: d }, { data: dm }] = await Promise.all([pq, hq, dq, dmq]);
-    setProducts((p as ProductWithDetails[]) || []);
-    setHistory((h as unknown as PriceHistoryRow[]) || []);
+    const [{ data: d }, { data: dm }] = await Promise.all([dq, dmq]);
     setDrawers((d as StoreDrawerRow[]) || []);
     setDrawerMovements((dm as unknown as StoreDrawerMovementRow[]) || []);
   }, [branchId]);
@@ -104,29 +70,6 @@ export function AdminPricesStockPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  const handleSavePrice = async () => {
-    if (!editTarget || !isOnline) return;
-    setSaving(true);
-    setFeedback(null);
-    const { error } = await supabase.rpc('rpc_set_product_price', {
-      p_product_id: editTarget.id,
-      p_new_price: newPrice,
-      p_reason: reason.trim(),
-    });
-    if (error) {
-      setFeedback({ type: 'error', msg: error.message });
-    } else {
-      setFeedback({
-        type: 'success',
-        msg: `Harga jual "${editTarget.name}" (${editTarget.branch?.name}) diperbarui menjadi ${formatIDR(newPrice)}.`,
-      });
-      setEditTarget(null);
-      setReason('');
-      await loadData();
-    }
-    setSaving(false);
-  };
 
   const handleSaveDrawer = async () => {
     if (!drawerModal || !isOnline || drawerAmount <= 0) return;
@@ -273,73 +216,8 @@ export function AdminPricesStockPage() {
             </div>
           )}
         </div>
-
-        {/* Price Change History */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
-            <History className="h-4 w-4 text-blue-600" /> Riwayat Perubahan Harga Jual
-          </h3>
-          <div className="divide-y divide-slate-100 text-xs">
-            {history.map((h) => (
-              <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div>
-                  <span className="font-bold text-slate-900">{h.product?.name}</span> ({h.branch?.name})
-                  <div className="text-slate-500">
-                    {formatDateTimeID(h.changed_at)} • oleh {h.changer?.full_name}
-                    {h.reason ? ` • Alasan: ${h.reason}` : ''}
-                  </div>
-                </div>
-                <div className="font-bold tabular-nums">
-                  <span className="text-slate-400 line-through">{formatIDR(h.old_price ?? 0)}</span> →{' '}
-                  <span className="text-emerald-700">{formatIDR(h.new_price)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
-      {editTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
-              Atur Harga Jual — {editTarget.name}
-            </h3>
-            <p className="text-xs text-slate-500">
-              Cabang: <strong>{editTarget.branch?.name}</strong> • Modal Rata-rata:{' '}
-              <strong>{formatIDR(editTarget.inventory_balances?.[0]?.avg_cost_base ?? 0)}</strong>
-            </p>
-            <CurrencyInput label="Harga Jual Baru" value={newPrice} onChange={setNewPrice} required />
-            <div className="space-y-1">
-              <label className="block text-sm font-medium text-slate-700">Alasan Perubahan (Opsional)</label>
-              <input
-                type="text"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Contoh: Penyesuaian harga supplier"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditTarget(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={saving || !isOnline}
-                onClick={handleSavePrice}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {saving ? 'Menyimpan...' : 'Simpan Harga'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {drawerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
