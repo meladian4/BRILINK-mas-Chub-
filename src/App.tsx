@@ -14,6 +14,7 @@ import { InventoryManagementPage } from './pages/employee/InventoryManagementPag
 import { ShiftReportPage } from './pages/employee/ShiftReportPage';
 import { ShiftHandoverPage } from './pages/employee/ShiftHandoverPage';
 import { SurplusMinusPage } from './pages/employee/SurplusMinusPage';
+import { FinalReportPage } from './pages/employee/FinalReportPage';
 import { EmployeeAccountPage } from './pages/employee/EmployeeAccountPage';
 
 // Super Admin Pages
@@ -87,6 +88,7 @@ export default function App() {
             <Route path="/employee/shifts" element={<RequireRole role="EMPLOYEE"><ShiftReportPage /></RequireRole>} />
             <Route path="/employee/handover" element={<RequireRole role="EMPLOYEE"><ShiftHandoverPage /></RequireRole>} />
             <Route path="/employee/surplus-minus" element={<RequireRole role="EMPLOYEE"><SurplusMinusPage /></RequireRole>} />
+            <Route path="/employee/final-report" element={<RequireRole role="EMPLOYEE"><FinalReportPage /></RequireRole>} />
             <Route path="/employee/account" element={<RequireRole role="EMPLOYEE"><EmployeeAccountPage /></RequireRole>} />
 
             {/* Super Admin Routes */}

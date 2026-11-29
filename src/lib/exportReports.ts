@@ -445,3 +445,198 @@ export function exportProductSalesShiftPDF(payload: ProductSalesShiftPDFPayload)
 
   doc.save(`${payload.filename}.pdf`);
 }
+
+export interface FinalMonthlyReportPDFPayload {
+  branchName: string;
+  monthLabel: string;
+  daysInMonth: number;
+  printedAt: string;
+  profitRows: PDFKeyValueRow[];
+  totalBranchProfitText: string;
+  expenseTotalText: string;
+  expenseRows: [string, string, string][];
+  depositFormulaText: string;
+  depositTotalText: string;
+  bonusRows: PDFKeyValueRow[];
+  dailyProfitRows: PDFKeyValueRow[];
+  filename: string;
+}
+
+export function exportFinalMonthlyReportPDF(payload: FinalMonthlyReportPDFPayload) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 32;
+  const contentW = pageW - marginX * 2;
+  let y = 30;
+
+  const toneRGB = (tone?: PDFColorTone): [number, number, number] => {
+    switch (tone) {
+      case 'blue':
+        return [37, 99, 235];
+      case 'emerald':
+        return [22, 163, 74];
+      case 'red':
+        return [220, 38, 38];
+      case 'slate':
+        return [71, 85, 105];
+      case 'navy':
+      default:
+        return [16, 42, 86];
+    }
+  };
+
+  const ensureSpace = (neededH: number) => {
+    if (y + neededH > pageH - 30) {
+      doc.addPage();
+      y = 30;
+    }
+  };
+
+  // Header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(37, 99, 235);
+  doc.text('BIGBOOK APPS • FORMAT LAPORAN AKHIR', marginX, y + 10);
+
+  doc.setFontSize(14);
+  doc.setTextColor(16, 42, 86);
+  doc.text(`OUTLET ${payload.branchName.toUpperCase()}`, marginX, y + 27);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Periode: ${payload.monthLabel} (${payload.daysInMonth} Hari)  •  Dicetak: ${payload.printedAt}`,
+    marginX,
+    y + 41
+  );
+
+  // Total Laba Kios Badge
+  const badgeW = 148;
+  doc.setFillColor(16, 42, 86);
+  doc.roundedRect(marginX + contentW - badgeW, y + 2, badgeW, 38, 6, 6, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(191, 219, 254);
+  doc.text('TOTAL LABA OUTLET', marginX + contentW - 10, y + 15, { align: 'right' });
+  doc.setFontSize(11);
+  doc.setTextColor(255, 255, 255);
+  doc.text(payload.totalBranchProfitText, marginX + contentW - 10, y + 31, { align: 'right' });
+
+  doc.setDrawColor(16, 42, 86);
+  doc.setLineWidth(1.5);
+  doc.line(marginX, y + 48, marginX + contentW, y + 48);
+  y += 60;
+
+  // Helper to draw key-value card
+  const drawKVCard = (
+    title: string,
+    rows: PDFKeyValueRow[],
+    bg: [number, number, number] = [248, 250, 252],
+    border: [number, number, number] = [226, 232, 240]
+  ) => {
+    const rowH = 16;
+    const dividers = rows.filter((r) => r.dividerBefore).length;
+    const cardH = 28 + rows.length * rowH + dividers * 6 + 4;
+    ensureSpace(cardH + 10);
+
+    doc.setFillColor(...bg);
+    doc.setDrawColor(...border);
+    doc.setLineWidth(0.8);
+    doc.roundedRect(marginX, y, contentW, cardH, 7, 7, 'FD');
+
+    let cy = y + 18;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(16, 42, 86);
+    doc.text(title, marginX + 12, cy);
+    cy += 14;
+
+    for (const r of rows) {
+      if (r.dividerBefore) {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.6);
+        doc.line(marginX + 12, cy - 8, marginX + contentW - 12, cy - 8);
+        cy += 6;
+      }
+      doc.setFont('helvetica', r.bold ? 'bold' : 'normal');
+      doc.setFontSize(r.bold ? 9.2 : 8.5);
+      doc.setTextColor(r.bold ? 16 : 51, r.bold ? 42 : 65, r.bold ? 86 : 85);
+      doc.text(r.label, marginX + 12, cy);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...toneRGB(r.tone));
+      doc.text(r.value, marginX + contentW - 12, cy, { align: 'right' });
+      cy += rowH;
+    }
+
+    y += cardH + 10;
+  };
+
+  // 1. Rincian Laba & Pembagian Fee Admin
+  drawKVCard('1. RINCIAN LABA & PEMBAGIAN FEE ADMIN', payload.profitRows);
+
+  // 2. Rincian Pengeluaran Sebulan
+  ensureSpace(65);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(16, 42, 86);
+  doc.text('2. RINCIAN PENGELUARAN SEBULAN (SYNC APLIKASI)', marginX, y + 10);
+  doc.setTextColor(220, 38, 38);
+  doc.text(`Total: ${payload.expenseTotalText}`, marginX + contentW, y + 10, { align: 'right' });
+  y += 15;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Keterangan Pengeluaran', 'Tanggal / Kategori', 'Nominal']],
+    body:
+      payload.expenseRows.length > 0
+        ? payload.expenseRows
+        : [['Belum ada pengeluaran tercatat pada bulan ini', '-', 'Rp0']],
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 3,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.5,
+    },
+    headStyles: { fillColor: [248, 250, 252], textColor: [16, 42, 86], fontStyle: 'bold' },
+    columnStyles: { 2: { halign: 'right', fontStyle: 'bold', textColor: [220, 38, 38] } },
+    margin: { left: marginX, right: marginX },
+  });
+  y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 10;
+
+  // 3. Sisa Laba yang Disetor
+  ensureSpace(48);
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(110, 231, 183);
+  doc.setLineWidth(0.9);
+  doc.roundedRect(marginX, y, contentW, 40, 7, 7, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(6, 78, 59);
+  doc.text('3. SISA LABA YANG DISETOR', marginX + 12, y + 16);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(6, 95, 70);
+  doc.text(payload.depositFormulaText, marginX + 12, y + 30);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(22, 163, 74);
+  doc.text(payload.depositTotalText, marginX + contentW - 12, y + 25, { align: 'right' });
+  y += 50;
+
+  // 4. Bonus Transaksi & 5. Laba Harian
+  drawKVCard('4. BONUS TRANSAKSI PER ADMIN', payload.bonusRows);
+  drawKVCard(`5. RATA-RATA LABA HARIAN (÷ ${payload.daysInMonth} HARI)`, payload.dailyProfitRows);
+
+  doc.save(`${payload.filename}.pdf`);
+}

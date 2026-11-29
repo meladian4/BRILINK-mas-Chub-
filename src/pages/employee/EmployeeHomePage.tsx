@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Wallet,
   Scale,
+  FileText,
 } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { supabase } from '../../lib/supabase';
@@ -84,6 +85,13 @@ const quickActions = [
     desc: 'Catat selisih kas & remark',
     icon: Scale,
     iconBg: 'bg-amber-500/15 text-amber-700',
+  },
+  {
+    to: '/employee/final-report',
+    title: 'Laporan Akhir',
+    desc: 'Laba, setor & bonus bulanan',
+    icon: FileText,
+    iconBg: 'bg-[#102A56]/10 text-[#102A56]',
   },
 ];
 
