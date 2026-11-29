@@ -14,6 +14,7 @@ import {
   X,
   Building2,
   TrendingUp,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -27,8 +28,7 @@ const navItems = [
   { to: '/admin/reports', label: 'Laporan & Ekspor', icon: FileSpreadsheet },
   { to: '/admin/employees', label: 'Akun Karyawan (17)', icon: Users },
   { to: '/admin/notifications', label: 'Notifikasi Penting', icon: Bell, badge: true },
-  // Hidden per request: Log Audit menu
-  // { to: '/admin/audit', label: 'Log Audit', icon: ShieldCheck },
+  { to: '/admin/audit', label: 'Log Audit', icon: ShieldCheck },
   { to: '/admin/settings', label: 'Konfigurasi & Monitor', icon: Settings },
 ];
 
