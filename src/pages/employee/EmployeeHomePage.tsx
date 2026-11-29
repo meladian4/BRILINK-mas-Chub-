@@ -103,6 +103,7 @@ export function EmployeeHomePage() {
   const [shiftRecon, setShiftRecon] = useState<ShiftReconciliation | null>(null);
   const [latestAppBalances, setLatestAppBalances] = useState<OptionalAppBalance[]>([]);
   const [openAdjustments, setOpenAdjustments] = useState<CashAdjustment[]>([]);
+  const [storeDrawerBalance, setStoreDrawerBalance] = useState(0);
   const [monthlyBranchStats, setMonthlyBranchStats] = useState<{
     totalTx: number;
     totalFee: number;
@@ -121,7 +122,7 @@ export function EmployeeHomePage() {
     if (!profile?.branch_id) return;
     const today = jakartaTodayISO();
     const loadDashboard = async () => {
-      const [{ data: sh }, { data: ho }, { data: fin }, { data: latestBal }, { data: adj }] = await Promise.all([
+      const [{ data: sh }, { data: ho }, { data: fin }, { data: latestBal }, { data: adj }, { data: drawerRow }] = await Promise.all([
         supabase
           .from('shifts')
           .select('*, employee:user_profiles(full_name, username)')
@@ -154,7 +155,13 @@ export function EmployeeHomePage() {
           .select('id, adjustment_type, amount, settled_amount, signed_amount, status')
           .eq('branch_id', profile.branch_id)
           .eq('status', 'OPEN'),
+        supabase
+          .from('store_drawers')
+          .select('balance')
+          .eq('branch_id', profile.branch_id)
+          .maybeSingle(),
       ]);
+      setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
       const currentOpen = (sh as Shift) || null;
       setOpenShift(currentOpen);
       setPendingHandover((ho as ShiftHandover) || null);
@@ -329,7 +336,9 @@ export function EmployeeHomePage() {
               <div className="mt-1.5 text-lg font-extrabold tabular-nums text-[#16A34A] sm:text-xl">
                 {formatIDR(displayStoreProfit)}
               </div>
-              <div className="mt-0.5 text-[10px] text-slate-400">Toko {periodLabel}</div>
+              <div className="mt-0.5 text-[10px] text-slate-400">
+                Laci: <strong className="text-emerald-700">{formatIDR(storeDrawerBalance)}</strong>
+              </div>
             </div>
           </div>
 
