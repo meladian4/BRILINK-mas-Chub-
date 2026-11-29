@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History, Search } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -70,6 +70,9 @@ export function ProductSalesPage() {
   const [depositNotes, setDepositNotes] = useState('');
   const [depositing, setDepositing] = useState(false);
   const [activeTab, setActiveTab] = useState<'catalog' | 'history'>('catalog');
+  const [productSearch, setProductSearch] = useState('');
+  const [salesPage, setSalesPage] = useState(0);
+  const [salesPageSize, setSalesPageSize] = useState<number>(25);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -388,16 +391,42 @@ export function ProductSalesPage() {
           <>
             {/* Product Grid */}
         <div className="space-y-2.5">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
-            Pilih Produk Cabang
-          </h2>
-          {products.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white py-8 text-center text-sm text-slate-500">
-              Belum ada produk di cabang ini.
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              {products.map((p) => {
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
+              Pilih Produk Cabang
+            </h2>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+              placeholder="Cari nama produk atau kategori..."
+              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm"
+            />
+          </div>
+          {(() => {
+            const q = productSearch.trim().toLowerCase();
+            const filteredProducts = q
+              ? products.filter(
+                  (p) =>
+                    p.name.toLowerCase().includes(q) ||
+                    (p.category?.name || '').toLowerCase().includes(q)
+                )
+              : products;
+            if (filteredProducts.length === 0) {
+              return (
+                <div className="rounded-2xl border border-slate-200 bg-white py-8 text-center text-sm text-slate-500">
+                  {products.length === 0
+                    ? 'Belum ada produk di cabang ini.'
+                    : `Produk "${productSearch}" tidak ditemukan.`}
+                </div>
+              );
+            }
+            return (
+              <div className="grid grid-cols-2 gap-2.5">
+                {filteredProducts.map((p) => {
                 const stock = p.inventory_balances?.[0]?.stock_base ?? 0;
                 const price = p.product_prices?.[0]?.selling_price ?? 0;
                 const canSell = price > 0 && stock > 0;
@@ -427,7 +456,8 @@ export function ProductSalesPage() {
                 );
               })}
             </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Cart */}
@@ -517,7 +547,9 @@ export function ProductSalesPage() {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 text-sm">
-                  {todaySales.map((s) => {
+                  {todaySales
+                    .slice(salesPage * salesPageSize, (salesPage + 1) * salesPageSize)
+                    .map((s) => {
                     const isReversed = s.status === 'REVERSED';
                     return (
                       <div key={s.id} className={`flex items-start justify-between gap-3 py-2.5 ${isReversed ? 'opacity-70' : ''}`}>
@@ -569,6 +601,47 @@ export function ProductSalesPage() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {todaySales.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
+                  <div className="flex items-center gap-2 text-xs text-slate-600">
+                    <span>Tampilkan:</span>
+                    <select
+                      value={salesPageSize}
+                      onChange={(e) => {
+                        setSalesPageSize(Number(e.target.value));
+                        setSalesPage(0);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                    >
+                      {[25, 50, 100].map((sz) => (
+                        <option key={sz} value={sz}>{sz} / hal</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={salesPage === 0}
+                      onClick={() => setSalesPage((p) => Math.max(0, p - 1))}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+                    >
+                      Sebelumnya
+                    </button>
+                    <span className="text-xs text-slate-600">
+                      Hal {salesPage + 1} / {Math.max(1, Math.ceil(todaySales.length / salesPageSize))} ({todaySales.length} data)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={(salesPage + 1) * salesPageSize >= todaySales.length}
+                      onClick={() => setSalesPage((p) => p + 1)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+                    >
+                      Berikutnya
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
