@@ -151,3 +151,11 @@ BEGIN
   );
 END;
 $$;
+
+-- 3. Ensure authenticated role can query store drawer tables and call new RPCs
+GRANT SELECT ON public.store_drawers, public.store_drawer_movements TO authenticated;
+GRANT EXECUTE ON FUNCTION
+  public.rpc_reverse_sale(UUID, TEXT),
+  public.rpc_adjust_store_drawer(UUID, TEXT, BIGINT, TEXT),
+  public.rpc_deposit_store_drawer(BIGINT, TEXT)
+TO authenticated;
