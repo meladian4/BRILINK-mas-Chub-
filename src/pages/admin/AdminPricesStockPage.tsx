@@ -11,13 +11,23 @@ import type { Branch } from '../../types/database';
 interface StoreDrawerRow {
   branch_id: string;
   balance: number;
+  digital_wallet_balance?: number;
   updated_at: string;
 }
 
 interface StoreDrawerMovementRow {
   id: string;
   branch_id: string;
-  movement_type: 'CAPITAL_IN' | 'CAPITAL_OUT' | 'SALE' | 'SALE_REVERSAL' | 'PURCHASE';
+  wallet_type?: 'CASH_DRAWER' | 'DIGITAL_WALLET';
+  movement_type:
+    | 'CAPITAL_IN'
+    | 'CAPITAL_OUT'
+    | 'SALE'
+    | 'SALE_REVERSAL'
+    | 'PURCHASE'
+    | 'DIGITAL_TOPUP'
+    | 'DIGITAL_SALE'
+    | 'DIGITAL_SALE_REVERSAL';
   amount_delta: number;
   balance_before: number;
   balance_after: number;
@@ -50,7 +60,7 @@ export function AdminPricesStockPage() {
   }, []);
 
   const loadData = useCallback(async () => {
-    let dq = supabase.from('store_drawers').select('branch_id, balance, updated_at');
+    let dq = supabase.from('store_drawers').select('branch_id, balance, digital_wallet_balance, updated_at');
     let dmq = supabase
       .from('store_drawer_movements')
       .select('*, branch:branches(name), employee:user_profiles(full_name)')
@@ -133,16 +143,26 @@ export function AdminPricesStockPage() {
                 Hanya Super Admin yang dapat mengisi modal Laci Toko. Penjualan toko otomatis menambah saldo; kulakan tunai &amp; setor kas ke Super Admin memotong saldo.
               </p>
             </div>
-            <div className="text-right">
-              <div className="text-[11px] font-semibold uppercase text-slate-500">Total Saldo Laci Toko</div>
-              <div className="text-lg font-extrabold tabular-nums text-emerald-700">
-                {formatIDR(drawers.reduce((sum, d) => sum + Number(d.balance || 0), 0))}
+            <div className="flex flex-wrap gap-4 text-right">
+              <div>
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Total Laci Modal</div>
+                <div className="text-lg font-extrabold tabular-nums text-emerald-700">
+                  {formatIDR(drawers.reduce((sum, d) => sum + Number(d.balance || 0), 0))}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase text-slate-500">Total Dompet Digital</div>
+                <div className="text-lg font-extrabold tabular-nums text-indigo-700">
+                  {formatIDR(drawers.reduce((sum, d) => sum + Number(d.digital_wallet_balance || 0), 0))}
+                </div>
               </div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {visibleBranches.map((b) => {
-              const bal = Number(drawers.find((d) => d.branch_id === b.id)?.balance ?? 0);
+              const drawer = drawers.find((d) => d.branch_id === b.id);
+              const bal = Number(drawer?.balance ?? 0);
+              const digBal = Number(drawer?.digital_wallet_balance ?? 0);
               return (
                 <div key={b.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -151,8 +171,15 @@ export function AdminPricesStockPage() {
                       {b.code}
                     </span>
                   </div>
-                  <div className="text-base font-extrabold tabular-nums text-emerald-700">
-                    {formatIDR(bal)}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Laci Modal</span>
+                      <span className="text-sm font-extrabold tabular-nums text-emerald-700">{formatIDR(bal)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Dompet Digital</span>
+                      <span className="text-sm font-extrabold tabular-nums text-indigo-700">{formatIDR(digBal)}</span>
+                    </div>
                   </div>
                   <div className="flex gap-1.5">
                     <button
@@ -190,11 +217,22 @@ export function AdminPricesStockPage() {
                   SALE: 'Penjualan Toko',
                   SALE_REVERSAL: 'Reversal Penjualan',
                   PURCHASE: 'Kulakan Stok (Laci)',
+                  DIGITAL_TOPUP: 'Isi Dompet Digital',
+                  DIGITAL_SALE: 'Penjualan Digital',
+                  DIGITAL_SALE_REVERSAL: 'Reversal Penjualan Digital',
                 };
                 const isPlus = m.amount_delta >= 0;
+                const isDigital = m.wallet_type === 'DIGITAL_WALLET';
                 return (
                   <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <div>
+                      <span
+                        className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          isDigital ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {isDigital ? 'Dompet Digital' : 'Laci Modal'}
+                      </span>
                       <span className="font-bold text-slate-900">{labelMap[m.movement_type]}</span>{' '}
                       <span className="text-slate-500">({m.branch?.name})</span>
                       <div className="text-slate-500">

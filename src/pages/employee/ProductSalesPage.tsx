@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History, Search } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History, Search, Smartphone } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -41,6 +41,19 @@ interface SaleRow {
   }>;
 }
 
+interface DigitalSaleRow {
+  id: string;
+  product_name: string;
+  cost_price: number;
+  selling_price: number;
+  gross_profit: number;
+  notes: string;
+  status: 'SUCCESS' | 'REVERSED';
+  reversal_reason?: string | null;
+  sold_at: string;
+  employee?: { full_name: string } | null;
+}
+
 export function ProductSalesPage() {
   const { profile } = useAuth();
   const { isOnline } = useOnline();
@@ -69,16 +82,31 @@ export function ProductSalesPage() {
   const [depositAmount, setDepositAmount] = useState(0);
   const [depositNotes, setDepositNotes] = useState('');
   const [depositing, setDepositing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'catalog' | 'history'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'digital' | 'history'>('catalog');
   const [productSearch, setProductSearch] = useState('');
   const [salesPage, setSalesPage] = useState(0);
   const [salesPageSize, setSalesPageSize] = useState<number>(25);
+  const [digitalWalletBalance, setDigitalWalletBalance] = useState(0);
+  const [digitalSales, setDigitalSales] = useState<DigitalSaleRow[]>([]);
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [topupAmount, setTopupAmount] = useState(0);
+  const [topupNotes, setTopupNotes] = useState('');
+  const [toppingUp, setToppingUp] = useState(false);
+  const [digProductName, setDigProductName] = useState('');
+  const [digCostPrice, setDigCostPrice] = useState(0);
+  const [digSellingPrice, setDigSellingPrice] = useState(0);
+  const [digNotes, setDigNotes] = useState('');
+  const [digIdempotencyKey, setDigIdempotencyKey] = useState(() => createIdempotencyKey('dsale'));
+  const [digSubmitting, setDigSubmitting] = useState(false);
+  const [digReversalTarget, setDigReversalTarget] = useState<DigitalSaleRow | null>(null);
+  const [digReversalReason, setDigReversalReason] = useState('');
+  const [digReversing, setDigReversing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!profile?.branch_id) return;
     const { startDate, endDate } = resolveDateRange(dateFilter);
-    const [{ data: prods }, { data: sales }, { data: purchases }, { data: openShiftRow }, { data: drawerRow }] = await Promise.all([
+    const [{ data: prods }, { data: sales }, { data: purchases }, { data: openShiftRow }, { data: drawerRow }, { data: digSales }] = await Promise.all([
       supabase
         .from('products')
         .select(
@@ -113,13 +141,22 @@ export function ProductSalesPage() {
         .maybeSingle(),
       supabase
         .from('store_drawers')
-        .select('balance')
+        .select('balance, digital_wallet_balance')
         .eq('branch_id', profile.branch_id)
         .maybeSingle(),
+      supabase
+        .from('digital_sales')
+        .select('id, product_name, cost_price, selling_price, gross_profit, notes, status, reversal_reason, sold_at, employee:user_profiles(full_name)')
+        .eq('branch_id', profile.branch_id)
+        .gte('sale_date', startDate)
+        .lte('sale_date', endDate)
+        .order('sold_at', { ascending: false }),
     ]);
     setProducts((prods as ProductWithDetails[]) || []);
     setTodaySales((sales as unknown as SaleRow[]) || []);
+    setDigitalSales((digSales as unknown as DigitalSaleRow[]) || []);
     setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
+    setDigitalWalletBalance(Number(drawerRow?.digital_wallet_balance ?? 0));
     const cashSum = ((purchases as Array<{ total_amount: number }>) || []).reduce(
       (sum, p) => sum + Number(p.total_amount || 0),
       0
@@ -246,10 +283,92 @@ export function ProductSalesPage() {
     setDepositing(false);
   };
 
+  const handleTopupDigitalWallet = async () => {
+    if (!isOnline || topupAmount <= 0) return;
+    setToppingUp(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_topup_digital_wallet', {
+      p_amount: topupAmount,
+      p_notes: topupNotes.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Isi saldo Dompet Digital dari Laci Toko sebesar ${formatIDR(topupAmount)} berhasil.`,
+      });
+      setTopupOpen(false);
+      setTopupAmount(0);
+      setTopupNotes('');
+      await loadData();
+    }
+    setToppingUp(false);
+  };
+
+  const handleCreateDigitalSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline || !digProductName.trim() || digCostPrice <= 0 || digSellingPrice <= 0) {
+      setFeedback({ type: 'error', msg: 'Lengkapi nama produk, harga modal, dan harga jual.' });
+      return;
+    }
+    setDigSubmitting(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_create_digital_sale', {
+      p_product_name: digProductName.trim(),
+      p_cost_price: digCostPrice,
+      p_selling_price: digSellingPrice,
+      p_notes: digNotes.trim(),
+      p_idempotency_key: digIdempotencyKey,
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Penjualan digital "${digProductName.trim()}" (${formatIDR(digSellingPrice)}) berhasil! Laci Toko bertambah & Dompet Digital terpotong.`,
+      });
+      setDigProductName('');
+      setDigCostPrice(0);
+      setDigSellingPrice(0);
+      setDigNotes('');
+      setDigIdempotencyKey(createIdempotencyKey('dsale'));
+      await loadData();
+    }
+    setDigSubmitting(false);
+  };
+
+  const handleReverseDigitalSale = async () => {
+    if (!digReversalTarget || !isOnline || !digReversalReason.trim()) return;
+    setDigReversing(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_reverse_digital_sale', {
+      p_digital_sale_id: digReversalTarget.id,
+      p_reason: digReversalReason.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Reversal penjualan digital "${digReversalTarget.product_name}" berhasil. Saldo Dompet Digital & Laci Toko sudah disesuaikan.`,
+      });
+      setDigReversalTarget(null);
+      setDigReversalReason('');
+      await loadData();
+    }
+    setDigReversing(false);
+  };
+
   const rangeInfo = resolveDateRange(dateFilter);
   const activeSales = todaySales.filter((s) => s.status !== 'REVERSED');
-  const periodTotalSales = activeSales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
-  const periodGrossProfit = activeSales.reduce((sum, s) => sum + Number(s.total_gross_profit || 0), 0);
+  const activeDigitalSales = digitalSales.filter((s) => s.status !== 'REVERSED');
+  const periodProductOnlySales = activeSales.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
+  const periodProductOnlyProfit = activeSales.reduce((sum, s) => sum + Number(s.total_gross_profit || 0), 0);
+  const periodDigitalSales = activeDigitalSales.reduce((sum, s) => sum + Number(s.selling_price || 0), 0);
+  const periodDigitalProfit = activeDigitalSales.reduce((sum, s) => sum + Number(s.gross_profit || 0), 0);
+  const periodTotalSales = periodProductOnlySales + periodDigitalSales;
+  const periodGrossProfit = periodProductOnlyProfit + periodDigitalProfit;
 
   const handleExportSalesShiftPDF = () => {
     if (!profile?.branch_id) return;
@@ -338,8 +457,32 @@ export function ProductSalesPage() {
               </button>
             </div>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
+              <Smartphone className="h-3.5 w-3.5 text-indigo-600" />
+              Saldo Dompet Digital Toko
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold tabular-nums text-indigo-700">
+                {formatIDR(digitalWalletBalance)}
+              </span>
+              <button
+                type="button"
+                disabled={!isOnline || storeDrawerBalance <= 0}
+                onClick={() => {
+                  setTopupOpen(true);
+                  setTopupAmount(0);
+                  setTopupNotes('');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <Plus className="h-3 w-3" />
+                Isi dari Laci
+              </button>
+            </div>
+          </div>
           <div className="flex justify-between text-xs pt-1">
-            <span className="text-slate-600">Penjualan Produk (Minuman/Aksesoris)</span>
+            <span className="text-slate-600">Penjualan Produk &amp; Digital</span>
             <span className="font-semibold tabular-nums text-emerald-700">
               {formatIDR(periodTotalSales)}
             </span>
@@ -365,25 +508,34 @@ export function ProductSalesPage() {
           />
         )}
 
-        {/* Tabs: Pilih Produk Cabang vs Riwayat Penjualan */}
-        <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-200/80 p-1">
+        {/* Tabs: Pilih Produk Cabang vs Jual Digital vs Riwayat Penjualan */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-200/80 p-1">
           <button
             type="button"
             onClick={() => setActiveTab('catalog')}
-            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs sm:text-sm font-bold transition ${
               activeTab === 'catalog' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'
             }`}
           >
-            <ShoppingBag className="h-4 w-4" /> Pilih Produk Cabang
+            <ShoppingBag className="h-4 w-4 shrink-0" /> Produk
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('digital')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'digital' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            <Smartphone className="h-4 w-4 shrink-0" /> Jual Digital
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs sm:text-sm font-bold transition ${
               activeTab === 'history' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'
             }`}
           >
-            <History className="h-4 w-4" /> Penjualan ({activeSales.length})
+            <History className="h-4 w-4 shrink-0" /> Penjualan ({activeSales.length})
           </button>
         </div>
 
@@ -523,6 +675,162 @@ export function ProductSalesPage() {
           </div>
         )}
           </>
+        ) : activeTab === 'digital' ? (
+          <div className="space-y-4">
+            <form
+              onSubmit={handleCreateDigitalSale}
+              className="space-y-3.5 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Smartphone className="h-5 w-5 text-indigo-600" /> Penjualan Produk Digital
+                </div>
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                  Dompet: {formatIDR(digitalWalletBalance)}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Harga modal memotong <strong>Dompet Digital Toko</strong>; harga jual otomatis masuk ke <strong>Laci Modal Toko</strong> dan laba masuk ke <strong>Laba Toko</strong>.
+              </p>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Nama Produk / Voucher Digital *
+                </label>
+                <input
+                  type="text"
+                  value={digProductName}
+                  onChange={(e) => setDigProductName(e.target.value)}
+                  placeholder="Contoh: Voucher Kuota 10GB / Pulsa 50rb / Topup Game"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+                  required
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <CurrencyInput
+                  label="Harga Modal (Potong Dompet Digital)"
+                  value={digCostPrice}
+                  onChange={setDigCostPrice}
+                  required
+                />
+                <CurrencyInput
+                  label="Harga Jual (Masuk Laci Toko)"
+                  value={digSellingPrice}
+                  onChange={setDigSellingPrice}
+                  required
+                />
+              </div>
+              <input
+                type="text"
+                value={digNotes}
+                onChange={(e) => setDigNotes(e.target.value)}
+                placeholder="Catatan / Nomor tujuan (opsional)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              {digCostPrice > digitalWalletBalance && (
+                <AlertBanner
+                  type="error"
+                  message={`Saldo Dompet Digital tidak cukup (tersedia ${formatIDR(digitalWalletBalance)}, dibutuhkan ${formatIDR(digCostPrice)}). Klik "Isi dari Laci" di atas.`}
+                />
+              )}
+              <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-sm">
+                <span className="font-semibold text-indigo-900">Estimasi Laba Toko</span>
+                <span
+                  className={`text-lg font-extrabold tabular-nums ${
+                    digSellingPrice - digCostPrice >= 0 ? 'text-emerald-700' : 'text-red-600'
+                  }`}
+                >
+                  {formatIDR(digSellingPrice - digCostPrice)}
+                </span>
+              </div>
+              <button
+                type="submit"
+                disabled={
+                  digSubmitting ||
+                  !isOnline ||
+                  !gate.canTransact ||
+                  !digProductName.trim() ||
+                  digCostPrice <= 0 ||
+                  digSellingPrice <= 0 ||
+                  digCostPrice > digitalWalletBalance
+                }
+                className="w-full rounded-xl bg-indigo-600 py-3.5 text-base font-extrabold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {digSubmitting ? 'Menyimpan...' : 'Simpan Penjualan Digital'}
+              </button>
+            </form>
+
+            {/* Digital Sales History */}
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Riwayat Penjualan Digital — {rangeInfo.label}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {activeDigitalSales.length} transaksi aktif • Omzet:{' '}
+                  <strong className="text-[#102A56]">{formatIDR(periodDigitalSales)}</strong> • Laba:{' '}
+                  <strong className="text-emerald-700">{formatIDR(periodDigitalProfit)}</strong>
+                </p>
+              </div>
+              {digitalSales.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Belum ada penjualan digital pada periode {rangeInfo.label}.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-sm">
+                  {digitalSales.map((d) => {
+                    const isRev = d.status === 'REVERSED';
+                    return (
+                      <div key={d.id} className={`flex items-start justify-between gap-3 py-2.5 ${isRev ? 'opacity-70' : ''}`}>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`font-bold ${isRev ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                              {d.product_name}
+                            </span>
+                            {isRev && (
+                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                REVERSAL
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600 tabular-nums">
+                            Jual: <strong>{formatIDR(d.selling_price)}</strong> • Modal: {formatIDR(d.cost_price)}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {formatDateTimeID(d.sold_at)} • {d.employee?.full_name}
+                            {d.notes ? ` • ${d.notes}` : ''}
+                          </div>
+                          {isRev && d.reversal_reason && (
+                            <div className="mt-1 text-xs font-medium text-red-600">
+                              Keterangan Reversal: {d.reversal_reason}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span className={`text-xs font-semibold ${isRev ? 'line-through text-slate-400' : 'text-emerald-700'}`}>
+                            Laba: {formatIDR(d.gross_profit)}
+                          </span>
+                          {!isRev && (
+                            <button
+                              type="button"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                setDigReversalTarget(d);
+                                setDigReversalReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Reversal
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         ) : (
         /* Sales History by Date / Month / Custom */
         (() => {
@@ -758,6 +1066,126 @@ export function ProductSalesPage() {
                   className="flex-1 rounded-xl bg-emerald-700 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   {depositing ? 'Menyimpan...' : 'Setor Sekarang'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {topupOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center gap-2 text-base font-bold text-indigo-800">
+                <Smartphone className="h-5 w-5" />
+                Isi Dompet Digital dari Laci Toko
+              </div>
+              <div className="rounded-xl bg-indigo-50 p-3 text-xs text-indigo-900 space-y-1">
+                <div>
+                  Saldo Laci Modal Toko tersedia:{' '}
+                  <strong className="tabular-nums">{formatIDR(storeDrawerBalance)}</strong>
+                </div>
+                <div>
+                  Saldo Dompet Digital saat ini:{' '}
+                  <strong className="tabular-nums">{formatIDR(digitalWalletBalance)}</strong>
+                </div>
+              </div>
+              <CurrencyInput
+                label="Nominal Pindah ke Dompet Digital"
+                value={topupAmount}
+                onChange={setTopupAmount}
+                required
+              />
+              {topupAmount > storeDrawerBalance && (
+                <p className="text-xs font-semibold text-red-600">
+                  Nominal melebihi saldo Laci Modal Toko yang tersedia.
+                </p>
+              )}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Catatan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={topupNotes}
+                  onChange={(e) => setTopupNotes(e.target.value)}
+                  placeholder="Contoh: Isi saldo aplikasi voucher"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTopupOpen(false)}
+                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    toppingUp ||
+                    !isOnline ||
+                    topupAmount <= 0 ||
+                    topupAmount > storeDrawerBalance
+                  }
+                  onClick={handleTopupDigitalWallet}
+                  className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {toppingUp ? 'Memproses...' : 'Isi Sekarang'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {digReversalTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center gap-2 text-base font-bold text-red-700">
+                <RotateCcw className="h-5 w-5" />
+                Reversal Penjualan Digital
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+                <div>
+                  Produk: <strong className="text-slate-900">{digReversalTarget.product_name}</strong>
+                </div>
+                <div>
+                  Harga Jual: <strong>{formatIDR(digReversalTarget.selling_price)}</strong> • Modal:{' '}
+                  <strong>{formatIDR(digReversalTarget.cost_price)}</strong>
+                </div>
+                <div className="text-amber-700 font-medium pt-1">
+                  Saldo Dompet Digital akan dikembalikan +{formatIDR(digReversalTarget.cost_price)} dan Laci Toko dipotong -{formatIDR(digReversalTarget.selling_price)}.
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Keterangan / Alasan Reversal *
+                </label>
+                <input
+                  type="text"
+                  value={digReversalReason}
+                  onChange={(e) => setDigReversalReason(e.target.value)}
+                  placeholder="Contoh: Salah input nominal / transaksi gagal"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDigReversalTarget(null);
+                    setDigReversalReason('');
+                  }}
+                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={digReversing || !digReversalReason.trim() || !isOnline}
+                  onClick={handleReverseDigitalSale}
+                  className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {digReversing ? 'Memproses...' : 'Konfirmasi Reversal'}
                 </button>
               </div>
             </div>

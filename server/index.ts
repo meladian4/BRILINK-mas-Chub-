@@ -4,7 +4,10 @@ import jwt from 'jsonwebtoken';
 import { EventEmitter } from 'node:events';
 
 const PORT = Number(process.env.API_PORT || 4000);
-const JWT_SECRET = process.env.JWT_SECRET || 'brilink-local-dev-secret-change-on-vps';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('Missing required environment variable: JWT_SECRET');
+}
 
 const pool = new Pool({
   host: process.env.PGHOST || '127.0.0.1',
@@ -35,7 +38,7 @@ const ALLOWED_TABLES = new Set([
   'inventory_purchase_items', 'inventory_movements', 'product_prices',
   'product_price_history', 'sales', 'sale_items', 'operational_notifications',
   'audit_logs', 'monthly_reports', 'daily_branch_summaries', 'cash_adjustments',
-  'cash_adjustment_settlements', 'store_drawers', 'store_drawer_movements',
+  'cash_adjustment_settlements', 'store_drawers', 'store_drawer_movements', 'digital_sales',
 ]);
 
 const ALLOWED_RPCS = new Set([
@@ -44,6 +47,7 @@ const ALLOWED_RPCS = new Set([
   'rpc_create_expense', 'rpc_create_fee_record', 'rpc_create_product',
   'rpc_record_inventory_purchase', 'rpc_record_stock_adjustment', 'rpc_set_product_price',
   'rpc_create_sale', 'rpc_reverse_sale', 'rpc_adjust_store_drawer', 'rpc_deposit_store_drawer',
+  'rpc_topup_digital_wallet', 'rpc_create_digital_sale', 'rpc_reverse_digital_sale',
   'rpc_toggle_user_active', 'rpc_get_financial_summary',
   'rpc_get_db_monitoring_stats', 'rpc_create_cash_adjustment', 'rpc_resolve_cash_adjustment',
   'rpc_get_branch_monthly_fee_by_account',
@@ -60,10 +64,11 @@ interface AuthUser {
 
 function getBearerUser(req: express.Request): AuthUser | null {
   const hdr = req.headers.authorization || '';
-  const token = hdr.startsWith('Bearer ') ? hdr.slice(7) : (req.query.token as string | undefined);
+  if (!hdr.startsWith('Bearer ')) return null;
+  const token = hdr.slice(7).trim();
   if (!token) return null;
   try {
-    return jwt.verify(token, JWT_SECRET) as AuthUser;
+    return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as AuthUser;
   } catch {
     return null;
   }
@@ -162,6 +167,10 @@ const RELATIONS: Record<string, Record<string, RelDef>> = {
     branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
     employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
   },
+  digital_sales: {
+    branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
+    employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
+  },
 };
 
 function parseNestedSelects(selectStr: string): string[] {
@@ -178,10 +187,29 @@ function parseNestedSelects(selectStr: string): string[] {
 // ============================================================================
 // AUTH ROUTES
 // ============================================================================
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 15;
+
+function isLoginRateLimited(key: string): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > LOGIN_MAX_ATTEMPTS;
+}
+
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
+    const rateKey = `${req.ip || 'unknown'}:${cleanEmail}`;
+    if (isLoginRateLimited(rateKey)) {
+      return res.status(429).json({ error: { message: 'Terlalu banyak percobaan login. Coba lagi dalam beberapa menit.' } });
+    }
     const { rows } = await pool.query(
       `SELECT u.id, u.email, p.is_active
        FROM auth.users u
@@ -197,8 +225,9 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(403).json({ error: { message: 'Akun Anda telah dinonaktifkan oleh Super Admin.' } });
     }
 
+    loginAttempts.delete(rateKey);
     const user: AuthUser = { id: rows[0].id, email: rows[0].email };
-    const access_token = jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
+    const access_token = jwt.sign(user, JWT_SECRET, { expiresIn: '7d', algorithm: 'HS256' });
     return res.json({ data: { user, session: { access_token, user } }, error: null });
   } catch (err) {
     return res.status(500).json({ error: { message: String(err) } });
@@ -381,7 +410,8 @@ app.post('/api/query', async (req, res) => {
       // SELECT
       let totalCount: number | null = null;
       if (countMode === 'exact') {
-        const cr = await client.query(`SELECT COUNT(*)::INTEGER AS c FROM public."${table}" ${whereSql}`, values);
+        const countSql = ['SELECT COUNT(*)::INTEGER AS c FROM public."', table, '" ', whereSql].join('');
+        const cr = await client.query(countSql, values);
         totalCount = cr.rows[0]?.c ?? 0;
         if (head) return { data: null, count: totalCount };
       }
@@ -395,14 +425,22 @@ app.post('/api/query', async (req, res) => {
       let limitSql = '';
       if (Array.isArray(range) && range.length === 2) {
         const [from, to] = range;
-        const lim = Math.max(0, Number(to) - Number(from) + 1);
-        const off = Math.max(0, Number(from));
-        limitSql = `LIMIT ${lim} OFFSET ${off}`;
-      } else if (typeof limit === 'number') {
-        limitSql = `LIMIT ${Math.max(0, Math.trunc(limit))}`;
+        const fromNum = Number(from);
+        const toNum = Number(to);
+        if (!Number.isFinite(fromNum) || !Number.isFinite(toNum)) {
+          throw new Error('Parameter range tidak valid.');
+        }
+        const lim = Math.max(0, Math.trunc(toNum) - Math.trunc(fromNum) + 1);
+        const off = Math.max(0, Math.trunc(fromNum));
+        values.push(lim, off);
+        limitSql = `LIMIT $${values.length - 1} OFFSET $${values.length}`;
+      } else if (typeof limit === 'number' && Number.isFinite(limit)) {
+        values.push(Math.max(0, Math.trunc(limit)));
+        limitSql = `LIMIT $${values.length}`;
       }
 
-      const r = await client.query(`SELECT * FROM public."${table}" ${whereSql} ${orderSql} ${limitSql}`, values);
+      const selectSql = ['SELECT * FROM public."', table, '" ', whereSql, ' ', orderSql, ' ', limitSql].join('');
+      const r = await client.query(selectSql, values);
       const rows = r.rows as Record<string, unknown>[];
 
       // Resolve nested relations cleanly (batched IN queries — zero N+1!)
@@ -416,10 +454,8 @@ app.post('/api/query', async (req, res) => {
           for (const row of rows) row[alias] = def.many ? [] : null;
           continue;
         }
-        const relRes = await client.query(
-          `SELECT * FROM public."${def.table}" WHERE "${def.foreignCol}" = ANY($1)`,
-          [keys]
-        );
+        const relSql = ['SELECT * FROM public."', def.table, '" WHERE "', def.foreignCol, '" = ANY($1)'].join('');
+        const relRes = await client.query(relSql, [keys]);
         const map = new Map<unknown, Record<string, unknown>[]>();
         for (const rr of relRes.rows) {
           const k = rr[def.foreignCol];
