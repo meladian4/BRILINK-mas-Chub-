@@ -771,8 +771,8 @@ export function ShiftReportPage() {
                       <span className="text-slate-600">
                         Arus Kas Bersih BRILink ({recon.total_brilink_tx_count} trx)
                       </span>
-                      <span className="font-semibold tabular-nums text-emerald-700">
-                        +{formatIDR(recon.net_brilink_cash_flow)}
+                      <span className={`font-semibold tabular-nums ${recon.net_brilink_cash_flow >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {recon.net_brilink_cash_flow >= 0 ? '+' : ''}{formatIDR(recon.net_brilink_cash_flow)}
                       </span>
                     </div>
                     <div className="flex justify-between">
