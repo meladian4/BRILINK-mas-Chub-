@@ -11,6 +11,10 @@ export function AdminShiftsPage() {
   const [branchId, setBranchId] = useState('ALL');
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [handovers, setHandovers] = useState<ShiftHandover[]>([]);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [shiftsTotal, setShiftsTotal] = useState(0);
+  const [handoversTotal, setHandoversTotal] = useState(0);
 
   useEffect(() => {
     supabase.from('branches').select('*').order('code').then(({ data }) => {
@@ -19,31 +23,37 @@ export function AdminShiftsPage() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
     let sq = supabase
       .from('shifts')
       .select(
-        '*, branch:branches(code, name), employee:user_profiles(full_name, username), shift_reports(*), shift_balances(*), operational_checks(*)'
+        '*, branch:branches(code, name), employee:user_profiles(full_name, username), shift_reports(*), shift_balances(*), operational_checks(*)',
+        { count: 'exact' }
       )
       .order('opened_at', { ascending: false })
-      .limit(50);
+      .range(from, to);
 
     let hq = supabase
       .from('shift_handover')
       .select(
-        '*, branch:branches(code, name), outgoing_employee:user_profiles!shift_handover_outgoing_employee_id_fkey(full_name, username), incoming_employee:user_profiles!shift_handover_incoming_employee_id_fkey(full_name, username)'
+        '*, branch:branches(code, name), outgoing_employee:user_profiles!shift_handover_outgoing_employee_id_fkey(full_name, username), incoming_employee:user_profiles!shift_handover_incoming_employee_id_fkey(full_name, username)',
+        { count: 'exact' }
       )
       .order('handed_at', { ascending: false })
-      .limit(50);
+      .range(from, to);
 
     if (branchId !== 'ALL') {
       sq = sq.eq('branch_id', branchId);
       hq = hq.eq('branch_id', branchId);
     }
 
-    const [{ data: sData }, { data: hData }] = await Promise.all([sq, hq]);
+    const [{ data: sData, count: sCount }, { data: hData, count: hCount }] = await Promise.all([sq, hq]);
     setShifts((sData as Shift[]) || []);
     setHandovers((hData as ShiftHandover[]) || []);
-  }, [branchId]);
+    setShiftsTotal(sCount ?? 0);
+    setHandoversTotal(hCount ?? 0);
+  }, [branchId, page, pageSize]);
 
   useEffect(() => {
     loadData();
@@ -56,14 +66,20 @@ export function AdminShiftsPage() {
           <div className="flex rounded-lg bg-slate-100 p-1 text-xs font-bold">
             <button
               type="button"
-              onClick={() => setTab('shifts')}
+              onClick={() => {
+                setTab('shifts');
+                setPage(0);
+              }}
               className={`rounded-md px-4 py-1.5 ${tab === 'shifts' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}
             >
               Laporan Shift & Saldo
             </button>
             <button
               type="button"
-              onClick={() => setTab('handovers')}
+              onClick={() => {
+                setTab('handovers');
+                setPage(0);
+              }}
               className={`rounded-md px-4 py-1.5 ${tab === 'handovers' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}
             >
               Serah Terima (2 Orang)
@@ -71,7 +87,10 @@ export function AdminShiftsPage() {
           </div>
           <select
             value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
+            onChange={(e) => {
+              setBranchId(e.target.value);
+              setPage(0);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
           >
             <option value="ALL">Semua 8 Cabang</option>
@@ -182,6 +201,51 @@ export function AdminShiftsPage() {
             </div>
           </div>
         )}
+
+        {(() => {
+          const activeTotal = tab === 'shifts' ? shiftsTotal : handoversTotal;
+          if (activeTotal === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Tampilkan:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(0);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  {[25, 50, 100].map((sz) => (
+                    <option key={sz} value={sz}>{sz} / hal</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Sebelumnya
+                </button>
+                <span className="text-xs text-slate-600">
+                  Hal {page + 1} / {Math.max(1, Math.ceil(activeTotal / pageSize))} ({activeTotal} data)
+                </span>
+                <button
+                  type="button"
+                  disabled={(page + 1) * pageSize >= activeTotal}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Berikutnya
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </AdminLayout>
   );

@@ -43,6 +43,9 @@ export function AdminPricesStockPage() {
   const [branchId, setBranchId] = useState('ALL');
   const [drawers, setDrawers] = useState<StoreDrawerRow[]>([]);
   const [drawerMovements, setDrawerMovements] = useState<StoreDrawerMovementRow[]>([]);
+  const [movPage, setMovPage] = useState(0);
+  const [movPageSize, setMovPageSize] = useState<number>(25);
+  const [movTotalCount, setMovTotalCount] = useState(0);
   const [drawerModal, setDrawerModal] = useState<{
     branch: Branch;
     type: 'CAPITAL_IN' | 'CAPITAL_OUT';
@@ -60,22 +63,25 @@ export function AdminPricesStockPage() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const from = movPage * movPageSize;
+    const to = from + movPageSize - 1;
     let dq = supabase.from('store_drawers').select('branch_id, balance, digital_wallet_balance, updated_at');
     let dmq = supabase
       .from('store_drawer_movements')
-      .select('*, branch:branches(name), employee:user_profiles(full_name)')
+      .select('*, branch:branches(name), employee:user_profiles(full_name)', { count: 'exact' })
       .order('created_at', { ascending: false })
-      .limit(25);
+      .range(from, to);
 
     if (branchId !== 'ALL') {
       dq = dq.eq('branch_id', branchId);
       dmq = dmq.eq('branch_id', branchId);
     }
 
-    const [{ data: d }, { data: dm }] = await Promise.all([dq, dmq]);
+    const [{ data: d }, { data: dm, count }] = await Promise.all([dq, dmq]);
     setDrawers((d as StoreDrawerRow[]) || []);
     setDrawerMovements((dm as unknown as StoreDrawerMovementRow[]) || []);
-  }, [branchId]);
+    setMovTotalCount(count ?? 0);
+  }, [branchId, movPage, movPageSize]);
 
   useEffect(() => {
     loadData();
@@ -121,7 +127,10 @@ export function AdminPricesStockPage() {
           </div>
           <select
             value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
+            onChange={(e) => {
+              setBranchId(e.target.value);
+              setMovPage(0);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium"
           >
             <option value="ALL">Semua 8 Cabang</option>
@@ -251,6 +260,47 @@ export function AdminPricesStockPage() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {movTotalCount > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Tampilkan:</span>
+                <select
+                  value={movPageSize}
+                  onChange={(e) => {
+                    setMovPageSize(Number(e.target.value));
+                    setMovPage(0);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  {[25, 50, 100].map((sz) => (
+                    <option key={sz} value={sz}>{sz} / hal</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={movPage === 0}
+                  onClick={() => setMovPage((p) => Math.max(0, p - 1))}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Sebelumnya
+                </button>
+                <span className="text-xs text-slate-600">
+                  Hal {movPage + 1} / {Math.max(1, Math.ceil(movTotalCount / movPageSize))} ({movTotalCount} data)
+                </span>
+                <button
+                  type="button"
+                  disabled={(movPage + 1) * movPageSize >= movTotalCount}
+                  onClick={() => setMovPage((p) => p + 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Berikutnya
+                </button>
+              </div>
             </div>
           )}
         </div>
