@@ -6,6 +6,172 @@ import type { AuditLog, Branch } from '../../types/database';
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 
+function formatPosAccount(acct: unknown, adminName: string) {
+  return String(acct || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${adminName}`;
+}
+
+function renderAuditSummary(log: AuditLog) {
+  const d = (log.details || {}) as Record<string, unknown>;
+  const adminName = log.user?.full_name || 'Admin';
+
+  if (log.action === 'BRILINK_TX_EDITED') {
+    const before = (d.before || {}) as Record<string, unknown>;
+    const after = (d.after || {}) as Record<string, unknown>;
+    return (
+      <div className="space-y-0.5 text-[11px] leading-relaxed">
+        <div className="font-semibold text-amber-900">
+          Alasan: {String(d.reason || '-')}
+        </div>
+        <div className="text-slate-700">
+          <strong>{String(after.transaction_type || '-')}</strong> • Nominal:{' '}
+          {Number(before.nominal) !== Number(after.nominal) ? (
+            <>
+              <span className="text-slate-400 line-through">{formatIDR(Number(before.nominal || 0))}</span>{' '}
+              → <strong>{formatIDR(Number(after.nominal || 0))}</strong>
+            </>
+          ) : (
+            <strong>{formatIDR(Number(after.nominal || 0))}</strong>
+          )}{' '}
+          • Fee:{' '}
+          {Number(before.net_fee) !== Number(after.net_fee) ? (
+            <>
+              <span className="text-slate-400 line-through">{formatIDR(Number(before.net_fee || 0))}</span>{' '}
+              → <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong>
+            </>
+          ) : (
+            <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong>
+          )}
+        </div>
+        <div className="text-slate-500">
+          Pos: {formatPosAccount(after.balance_account, adminName)} (
+          {String(after.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})
+          {after.notes ? ` • Catatan: ${String(after.notes)}` : ''}
+        </div>
+      </div>
+    );
+  }
+
+  if (log.action === 'DIGITAL_SALE_EDITED') {
+    const before = (d.before || {}) as Record<string, unknown>;
+    const after = (d.after || {}) as Record<string, unknown>;
+    return (
+      <div className="space-y-0.5 text-[11px] leading-relaxed">
+        <div className="font-semibold text-amber-900">Alasan: {String(d.reason || '-')}</div>
+        <div className="text-slate-700">
+          <strong>{String(after.product_name || '-')}</strong> • Modal:{' '}
+          {formatIDR(Number(before.cost_price || 0))} → <strong>{formatIDR(Number(after.cost_price || 0))}</strong> • Jual:{' '}
+          {formatIDR(Number(before.selling_price || 0))} → <strong>{formatIDR(Number(after.selling_price || 0))}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  if (log.action === 'BRILINK_TX_REVERSAL') {
+    return (
+      <div className="space-y-0.5 text-[11px]">
+        <div className="font-semibold text-red-700">Alasan: {String(d.reason || '-')}</div>
+        <div className="text-slate-600">
+          Fee dibatalkan: <strong className="text-red-700">{formatIDR(Number(d.reversed_net_fee || 0))}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  if (log.action === 'SALE_REVERSAL' || log.action === 'DIGITAL_SALE_REVERSAL') {
+    return (
+      <div className="space-y-0.5 text-[11px]">
+        <div className="font-semibold text-red-700">Alasan: {String(d.reason || '-')}</div>
+        <div className="text-slate-600">
+          Nominal: <strong>{formatIDR(Number(d.total_amount ?? d.selling_price ?? 0))}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  if (log.action === 'BRILINK_TX_CREATED' || log.action === 'BRILINK_TX_FAILED') {
+    return (
+      <div className="space-y-0.5 text-[11px] text-slate-700">
+        <div>
+          Nominal: <strong>{formatIDR(Number(d.nominal || 0))}</strong> • Fee:{' '}
+          <strong className="text-emerald-700">{formatIDR(Number(d.net_fee || 0))}</strong> • Pos:{' '}
+          <strong>{formatPosAccount(d.balance_account, adminName)}</strong>
+        </div>
+        <div className="text-slate-500">
+          ATM {adminName}: {formatIDR(Number(d.atm_puput_delta || 0))} • Cash: {formatIDR(Number(d.cash_delta || 0))} • Aplikasi:{' '}
+          {formatIDR(Number(d.amanah_bklpk_delta || 0))}
+        </div>
+      </div>
+    );
+  }
+
+  if (log.action === 'SHIFT_CLOSED') {
+    return (
+      <div className="text-[11px] text-slate-700">
+        Aktual: <strong>{formatIDR(Number(d.actual_total || 0))}</strong> • Ekspektasi:{' '}
+        <strong>{formatIDR(Number(d.expected_total || 0))}</strong> • Selisih:{' '}
+        <strong className={Number(d.discrepancy || 0) < 0 ? 'text-red-600' : 'text-emerald-700'}>
+          {formatIDR(Number(d.discrepancy || 0))}
+        </strong>
+      </div>
+    );
+  }
+
+  if (log.action === 'SHIFT_OPENED') {
+    return (
+      <div className="text-[11px] text-slate-700">
+        Shift {String(d.shift_type || '-')} • ATM {adminName}: <strong>{formatIDR(Number(d.atm_puput || 0))}</strong> • Cash:{' '}
+        <strong>{formatIDR(Number(d.cash || 0))}</strong> • Aplikasi: <strong>{formatIDR(Number(d.amanah_bklpk || 0))}</strong>
+      </div>
+    );
+  }
+
+  if (
+    log.action === 'STORE_DRAWER_ADJUSTMENT' ||
+    log.action === 'STORE_DRAWER_DEPOSIT' ||
+    log.action === 'DIGITAL_WALLET_TOPUP'
+  ) {
+    return (
+      <div className="text-[11px] text-slate-700">
+        Nominal: <strong>{formatIDR(Number(d.amount || 0))}</strong>
+        {d.balance_after !== undefined ? ` • Saldo Akhir: ${formatIDR(Number(d.balance_after || 0))}` : ''}
+        {d.notes ? ` • ${String(d.notes)}` : ''}
+      </div>
+    );
+  }
+
+  if (log.action === 'SELLING_PRICE_CHANGED') {
+    return (
+      <div className="text-[11px] text-slate-700">
+        <strong>{String(d.product_name || '-')}</strong>: {formatIDR(Number(d.old_price || 0))} →{' '}
+        <strong className="text-emerald-700">{formatIDR(Number(d.new_price || 0))}</strong>
+        {d.reason ? ` • Alasan: ${String(d.reason)}` : ''}
+      </div>
+    );
+  }
+
+  const labelMap: Record<string, string> = {
+    username: 'Username',
+    role: 'Peran',
+    amount: 'Nominal',
+    total_amount: 'Total',
+    reason: 'Alasan',
+    remark: 'Keterangan',
+    notes: 'Catatan',
+    payment_source: 'Sumber Dana',
+    atm_puput: `ATM ${adminName}`,
+    amanah_bklpk: 'Aplikasi',
+  };
+  const entries = Object.entries(d)
+    .filter(([, v]) => v !== null && v !== '' && typeof v !== 'object')
+    .slice(0, 4);
+  if (entries.length === 0) return <span className="text-[11px] text-slate-400">-</span>;
+  return (
+    <div className="text-[11px] text-slate-600">
+      {entries.map(([k, v]) => `${labelMap[k] || k}: ${String(v)}`).join(' • ')}
+    </div>
+  );
+}
+
 export function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -157,8 +323,8 @@ export function AdminAuditLogsPage() {
                             {l.action}
                           </span>
                         </td>
-                        <td className="max-w-md break-all px-3 py-3 font-mono text-[11px] text-slate-600">
-                          {JSON.stringify(l.details)}
+                        <td className="max-w-md px-3 py-3">
+                          {renderAuditSummary(l)}
                         </td>
                       </tr>
                     );
@@ -292,10 +458,51 @@ export function AdminAuditLogsPage() {
                   </div>
                 );
               }
+              const adminName = selectedLog.user?.full_name || 'Admin';
+              const keyLabels: Record<string, string> = {
+                reason: 'Alasan',
+                remark: 'Keterangan',
+                notes: 'Catatan',
+                reversed_net_fee: 'Fee Dibatalkan',
+                original_transaction_id: 'ID Transaksi Asli',
+                nominal: 'Nominal',
+                net_fee: 'Fee Bersih',
+                balance_account: 'Pos Saldo',
+                atm_puput: `ATM ${adminName}`,
+                atm_puput_delta: `Perubahan ATM ${adminName}`,
+                cash: 'Cash / Tunai',
+                cash_delta: 'Perubahan Cash',
+                amanah_bklpk: 'Aplikasi',
+                amanah_bklpk_delta: 'Perubahan Aplikasi',
+                actual_total: 'Saldo Aktual',
+                expected_total: 'Saldo Ekspektasi',
+                discrepancy: 'Selisih',
+                amount: 'Nominal',
+                balance_before: 'Saldo Sebelum',
+                balance_after: 'Saldo Sesudah',
+                username: 'Username',
+                role: 'Peran',
+              };
+              const formatVal = (k: string, v: unknown) => {
+                if (k === 'balance_account') return formatPosAccount(v, adminName);
+                if (typeof v === 'number') {
+                  if (k.includes('count')) return String(v);
+                  return formatIDR(v);
+                }
+                if (typeof v === 'object' && v !== null) return JSON.stringify(v);
+                return String(v ?? '-');
+              };
               return (
-                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-slate-100">
-                  {JSON.stringify(selectedLog.details, null, 2)}
-                </pre>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs">
+                  {Object.entries(d).map(([k, v]) => (
+                    <div key={k} className="flex items-start justify-between gap-3 py-2">
+                      <span className="font-semibold text-slate-600">{keyLabels[k] || k}</span>
+                      <span className="text-right font-medium text-slate-900 break-all">
+                        {formatVal(k, v)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               );
             })()}
           </div>
