@@ -82,6 +82,8 @@ export function FinalReportPage() {
         .select('id, adjustment_type, amount, settled_amount, adjustment_date, remark, status')
         .eq('branch_id', profile.branch_id)
         .eq('status', 'OPEN')
+        .gte('adjustment_date', startDate)
+        .lte('adjustment_date', endDate)
         .order('adjustment_date', { ascending: true })
         .order('created_at', { ascending: true }),
     ]);

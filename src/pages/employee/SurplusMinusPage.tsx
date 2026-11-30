@@ -6,7 +6,7 @@ import { AlertBanner } from '../../components/AlertBanner';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOnline } from '../../contexts/OnlineContext';
-import { formatIDR, formatDateTimeID } from '../../lib/format';
+import { formatIDR, formatDateTimeID, jakartaCurrentMonth } from '../../lib/format';
 import type { CashAdjustment } from '../../types/database';
 
 export function SurplusMinusPage() {
@@ -32,6 +32,7 @@ export function SurplusMinusPage() {
         '*, employee:user_profiles!cash_adjustments_employee_id_fkey(full_name), resolver:user_profiles!cash_adjustments_resolved_by_fkey(full_name), settlements:cash_adjustment_settlements(*, employee:user_profiles(full_name))'
       )
       .eq('branch_id', profile.branch_id)
+      .gte('adjustment_date', `${jakartaCurrentMonth()}-01`)
       .order('created_at', { ascending: false })
       .limit(50);
 

@@ -205,8 +205,20 @@ export function ShiftReportPage() {
       setRecon(null);
       setShiftExpenses([]);
 
-      // Auto-populate opening balances (ATM, Cash, Optional Apps) from previous shift / handover
-      if (latestHandover) {
+      // Auto-populate opening balances ONLY from same-month previous shift; new month starts at Rp0 for fresh capital input
+      const currentMonth = jakartaCurrentMonth();
+      const toJakartaMonth = (iso?: string | null) =>
+        iso
+          ? new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Jakarta',
+              year: 'numeric',
+              month: '2-digit',
+            }).format(new Date(iso))
+          : '';
+      const latestHandoverMonth = toJakartaMonth(latestHandover?.handed_at);
+      const latestSnapshotMonth = toJakartaMonth(latestSnapshot?.recorded_at);
+
+      if (latestHandover && latestHandoverMonth === currentMonth) {
         const isConfirmed = latestHandover.status === 'CONFIRMED';
         const prevAtm = Number(
           isConfirmed
@@ -248,7 +260,7 @@ export function ShiftReportPage() {
         setOpenApps(mappedApps);
         setOpenAppsFromPrev(mappedApps.length > 0);
         setPrefillSource(isConfirmed ? 'serah terima shift sebelumnya' : 'saldo tutup shift sebelumnya');
-      } else if (latestSnapshot) {
+      } else if (latestSnapshot && latestSnapshotMonth === currentMonth) {
         const prevAtm = Number(latestSnapshot.atm_puput ?? 0);
         const prevCash = Number(latestSnapshot.cash ?? 0);
         const rawApps = Array.isArray(latestSnapshot.app_balances) ? latestSnapshot.app_balances : [];

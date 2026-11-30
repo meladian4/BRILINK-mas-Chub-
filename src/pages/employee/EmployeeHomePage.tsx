@@ -154,7 +154,8 @@ export function EmployeeHomePage() {
           .from('cash_adjustments')
           .select('id, adjustment_type, amount, settled_amount, signed_amount, status')
           .eq('branch_id', profile.branch_id)
-          .eq('status', 'OPEN'),
+          .eq('status', 'OPEN')
+          .gte('adjustment_date', `${jakartaCurrentMonth()}-01`),
         supabase
           .from('store_drawers')
           .select('balance')
