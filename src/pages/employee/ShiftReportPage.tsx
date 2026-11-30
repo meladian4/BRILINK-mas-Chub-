@@ -308,8 +308,13 @@ export function ShiftReportPage() {
   });
 
   const feeBriSource = feeSources.find((fs) => fs.code === 'FEE_BRI');
+  const cashbackBklpkSource = feeSources.find((fs) => fs.code === 'CASHBACK_BKLPK');
   const feeBriAmount = feeBriSource ? (feeAmounts[feeBriSource.id] || 0) : 0;
-  const expectedClosingWithFeeBri = (recon?.expected_closing_balance ?? 0) + feeBriAmount;
+  const cashbackBklpkAmount = cashbackBklpkSource ? (feeAmounts[cashbackBklpkSource.id] || 0) : 0;
+  const manualFeeAdditions = feeSources
+    .filter((fs) => fs.code !== 'FEE_PUPUT')
+    .reduce((sum, fs) => sum + (feeAmounts[fs.id] || 0), 0);
+  const expectedClosingWithFeeBri = (recon?.expected_closing_balance ?? 0) + manualFeeAdditions;
   const discrepancy = recon ? closeTotals.totalBalance - expectedClosingWithFeeBri : 0;
 
   const handleExportTransactionPDF = async () => {
@@ -789,6 +794,14 @@ export function ShiftReportPage() {
                         <span className="text-slate-600">Tambahan Fee BRI (Manual)</span>
                         <span className="font-bold tabular-nums text-[#2563EB]">
                           +{formatIDR(feeBriAmount)}
+                        </span>
+                      </div>
+                    )}
+                    {cashbackBklpkAmount > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Tambahan Cashback BKLPK</span>
+                        <span className="font-bold tabular-nums text-[#2563EB]">
+                          +{formatIDR(cashbackBklpkAmount)}
                         </span>
                       </div>
                     )}
