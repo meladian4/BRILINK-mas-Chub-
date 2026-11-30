@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History, Search, Smartphone } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, FileDown, RotateCcw, Wallet, ArrowUpRight, History, Search, Smartphone, Pencil } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -51,6 +51,15 @@ interface DigitalSaleRow {
   status: 'SUCCESS' | 'REVERSED';
   reversal_reason?: string | null;
   sold_at: string;
+  edited_at?: string | null;
+  edit_reason?: string | null;
+  edit_history?: Array<{
+    edited_at: string;
+    edited_by_name?: string;
+    reason: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  }> | null;
   employee?: { full_name: string } | null;
 }
 
@@ -101,6 +110,14 @@ export function ProductSalesPage() {
   const [digReversalTarget, setDigReversalTarget] = useState<DigitalSaleRow | null>(null);
   const [digReversalReason, setDigReversalReason] = useState('');
   const [digReversing, setDigReversing] = useState(false);
+  const [digEditTarget, setDigEditTarget] = useState<DigitalSaleRow | null>(null);
+  const [digEditName, setDigEditName] = useState('');
+  const [digEditCost, setDigEditCost] = useState(0);
+  const [digEditSelling, setDigEditSelling] = useState(0);
+  const [digEditNotes, setDigEditNotes] = useState('');
+  const [digEditReason, setDigEditReason] = useState('');
+  const [digEditing, setDigEditing] = useState(false);
+  const [digDetailTarget, setDigDetailTarget] = useState<DigitalSaleRow | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -146,7 +163,7 @@ export function ProductSalesPage() {
         .maybeSingle(),
       supabase
         .from('digital_sales')
-        .select('id, product_name, cost_price, selling_price, gross_profit, notes, status, reversal_reason, sold_at, employee:user_profiles(full_name)')
+        .select('id, product_name, cost_price, selling_price, gross_profit, notes, status, reversal_reason, sold_at, edited_at, edit_reason, edit_history, employee:user_profiles(full_name)')
         .eq('branch_id', profile.branch_id)
         .gte('sale_date', startDate)
         .lte('sale_date', endDate)
@@ -358,6 +375,41 @@ export function ProductSalesPage() {
       await loadData();
     }
     setDigReversing(false);
+  };
+
+  const openDigEditModal = (d: DigitalSaleRow) => {
+    setDigEditTarget(d);
+    setDigEditName(d.product_name);
+    setDigEditCost(d.cost_price);
+    setDigEditSelling(d.selling_price);
+    setDigEditNotes(d.notes || '');
+    setDigEditReason('');
+  };
+
+  const handleConfirmDigEdit = async () => {
+    if (!digEditTarget || !isOnline || !digEditReason.trim() || !digEditName.trim()) return;
+    setDigEditing(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_edit_digital_sale', {
+      p_digital_sale_id: digEditTarget.id,
+      p_product_name: digEditName.trim(),
+      p_cost_price: digEditCost,
+      p_selling_price: digEditSelling,
+      p_notes: digEditNotes.trim(),
+      p_edit_reason: digEditReason.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: 'Penjualan digital berhasil diedit. Saldo Dompet Digital, Laci Toko, & jejak audit sudah diperbarui.',
+      });
+      setDigEditTarget(null);
+      setDigEditReason('');
+      await loadData();
+    }
+    setDigEditing(false);
   };
 
   const rangeInfo = resolveDateRange(dateFilter);
@@ -856,6 +908,16 @@ export function ProductSalesPage() {
                                   DIGITAL
                                 </span>
                               )}
+                              {item.kind === 'DIGITAL' && item.rawDigital?.edited_at && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDigDetailTarget(item.rawDigital)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-200"
+                                >
+                                  <History className="h-3 w-3" />
+                                  DIEDIT • Lihat Detail
+                                </button>
+                              )}
                               {isReversed && (
                                 <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
                                   REVERSAL
@@ -885,23 +947,36 @@ export function ProductSalesPage() {
                               Laba: {formatIDR(item.grossProfit)}
                             </span>
                             {!isReversed && (
-                              <button
-                                type="button"
-                                disabled={!isOnline}
-                                onClick={() => {
-                                  if (item.kind === 'DIGITAL' && item.rawDigital) {
-                                    setDigReversalTarget(item.rawDigital);
-                                    setDigReversalReason('');
-                                  } else if (item.rawProduct) {
-                                    setReversalTarget(item.rawProduct);
-                                    setReversalReason('');
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                Reversal
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                {item.kind === 'DIGITAL' && item.rawDigital && !item.rawDigital.edited_at && (
+                                  <button
+                                    type="button"
+                                    disabled={!isOnline}
+                                    onClick={() => openDigEditModal(item.rawDigital!)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={!isOnline}
+                                  onClick={() => {
+                                    if (item.kind === 'DIGITAL' && item.rawDigital) {
+                                      setDigReversalTarget(item.rawDigital);
+                                      setDigReversalReason('');
+                                    } else if (item.rawProduct) {
+                                      setReversalTarget(item.rawProduct);
+                                      setReversalReason('');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  Reversal
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1185,6 +1260,141 @@ export function ProductSalesPage() {
                 >
                   {digReversing ? 'Memproses...' : 'Konfirmasi Reversal'}
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {digEditTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <Pencil className="h-4 w-4 text-blue-600" />
+                Edit Penjualan Digital
+              </div>
+              <p className="text-xs text-slate-500">
+                Edit hanya bisa dilakukan 1 kali. Saldo Dompet Digital &amp; Laci Modal Toko otomatis menyesuaikan angka baru.
+              </p>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Nama Produk Digital *</label>
+                <input
+                  type="text"
+                  value={digEditName}
+                  onChange={(e) => setDigEditName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <CurrencyInput label="Harga Modal" value={digEditCost} onChange={setDigEditCost} required />
+                <CurrencyInput label="Harga Jual" value={digEditSelling} onChange={setDigEditSelling} required />
+              </div>
+              <input
+                type="text"
+                value={digEditNotes}
+                onChange={(e) => setDigEditNotes(e.target.value)}
+                placeholder="Catatan (opsional)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Alasan Edit <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={digEditReason}
+                  onChange={(e) => setDigEditReason(e.target.value)}
+                  placeholder="Contoh: Salah ketik modal / harga jual"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                <span className="text-slate-600">Laba Baru</span>
+                <strong className="tabular-nums text-emerald-700">
+                  {formatIDR(digEditSelling - digEditCost)}
+                </strong>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDigEditTarget(null)}
+                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    digEditing ||
+                    !isOnline ||
+                    !digEditName.trim() ||
+                    !digEditReason.trim() ||
+                    digEditCost <= 0 ||
+                    digEditSelling <= 0
+                  }
+                  onClick={handleConfirmDigEdit}
+                  className="flex-1 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {digEditing ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {digDetailTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <div className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <History className="h-4 w-4 text-amber-600" />
+                  Detail Jejak Edit Penjualan Digital
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDigDetailTarget(null)}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                >
+                  Tutup
+                </button>
+              </div>
+              <div className="space-y-3">
+                {(digDetailTarget.edit_history && digDetailTarget.edit_history.length > 0
+                  ? [...digDetailTarget.edit_history].reverse()
+                  : [
+                      {
+                        edited_at: digDetailTarget.edited_at || digDetailTarget.sold_at,
+                        edited_by_name: digDetailTarget.employee?.full_name || '-',
+                        reason: digDetailTarget.edit_reason || '-',
+                        before: {},
+                        after: {},
+                      },
+                    ]
+                ).map((entry, idx) => (
+                  <div key={idx} className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/40 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-bold text-slate-900">{entry.edited_by_name || 'Karyawan'}</span>
+                      <span className="text-slate-500">{formatDateTimeID(entry.edited_at)}</span>
+                    </div>
+                    <div className="font-medium text-amber-900">Alasan: {entry.reason}</div>
+                    {entry.before && entry.after && Object.keys(entry.before).length > 0 && (
+                      <div className="grid grid-cols-2 gap-2 rounded-lg bg-white p-2.5 text-[11px]">
+                        <div className="space-y-0.5 text-slate-500">
+                          <div className="font-bold uppercase text-slate-400">Sebelum</div>
+                          <div>Produk: {String(entry.before.product_name || '-')}</div>
+                          <div>Modal: {formatIDR(Number(entry.before.cost_price || 0))}</div>
+                          <div>Jual: {formatIDR(Number(entry.before.selling_price || 0))}</div>
+                          <div>Laba: {formatIDR(Number(entry.before.gross_profit || 0))}</div>
+                        </div>
+                        <div className="space-y-0.5 text-slate-800">
+                          <div className="font-bold uppercase text-emerald-700">Sesudah</div>
+                          <div>Produk: <strong>{String(entry.after.product_name || '-')}</strong></div>
+                          <div>Modal: <strong>{formatIDR(Number(entry.after.cost_price || 0))}</strong></div>
+                          <div>Jual: <strong>{formatIDR(Number(entry.after.selling_price || 0))}</strong></div>
+                          <div>Laba: <strong className="text-emerald-700">{formatIDR(Number(entry.after.gross_profit || 0))}</strong></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           </div>

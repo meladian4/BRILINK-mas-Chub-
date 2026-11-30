@@ -242,6 +242,7 @@ export function AdminAuditLogsPage() {
               const before = d.before as Record<string, unknown> | undefined;
               const after = d.after as Record<string, unknown> | undefined;
               if (before && after) {
+                const isDigitalEdit = selectedLog.action === 'DIGITAL_SALE_EDITED';
                 return (
                   <div className="space-y-2.5 text-xs">
                     {Boolean(d.reason) && (
@@ -250,22 +251,43 @@ export function AdminAuditLogsPage() {
                       </div>
                     )}
                     <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="space-y-1 text-slate-600">
-                        <div className="font-bold uppercase text-slate-400">Sebelum</div>
-                        <div>Jenis: {String(before.transaction_type || '-')}</div>
-                        <div>Nominal: {formatIDR(Number(before.nominal || 0))}</div>
-                        <div>Admin/Bank: {formatIDR(Number(before.customer_fee || 0))} / {formatIDR(Number(before.external_fee || 0))}</div>
-                        <div>Fee Bersih: {formatIDR(Number(before.net_fee || 0))}</div>
-                        <div>Pos: {String(before.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(before.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</div>
-                      </div>
-                      <div className="space-y-1 text-slate-900">
-                        <div className="font-bold uppercase text-emerald-700">Sesudah</div>
-                        <div>Jenis: <strong>{String(after.transaction_type || '-')}</strong></div>
-                        <div>Nominal: <strong>{formatIDR(Number(after.nominal || 0))}</strong></div>
-                        <div>Admin/Bank: <strong>{formatIDR(Number(after.customer_fee || 0))} / {formatIDR(Number(after.external_fee || 0))}</strong></div>
-                        <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong></div>
-                        <div>Pos: <strong>{String(after.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(after.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</strong></div>
-                      </div>
+                      {isDigitalEdit ? (
+                        <>
+                          <div className="space-y-1 text-slate-600">
+                            <div className="font-bold uppercase text-slate-400">Sebelum</div>
+                            <div>Produk: {String(before.product_name || '-')}</div>
+                            <div>Modal: {formatIDR(Number(before.cost_price || 0))}</div>
+                            <div>Jual: {formatIDR(Number(before.selling_price || 0))}</div>
+                            <div>Laba: {formatIDR(Number(before.gross_profit || 0))}</div>
+                          </div>
+                          <div className="space-y-1 text-slate-900">
+                            <div className="font-bold uppercase text-emerald-700">Sesudah</div>
+                            <div>Produk: <strong>{String(after.product_name || '-')}</strong></div>
+                            <div>Modal: <strong>{formatIDR(Number(after.cost_price || 0))}</strong></div>
+                            <div>Jual: <strong>{formatIDR(Number(after.selling_price || 0))}</strong></div>
+                            <div>Laba: <strong className="text-emerald-700">{formatIDR(Number(after.gross_profit || 0))}</strong></div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="space-y-1 text-slate-600">
+                            <div className="font-bold uppercase text-slate-400">Sebelum</div>
+                            <div>Jenis: {String(before.transaction_type || '-')}</div>
+                            <div>Nominal: {formatIDR(Number(before.nominal || 0))}</div>
+                            <div>Admin/Bank: {formatIDR(Number(before.customer_fee || 0))} / {formatIDR(Number(before.external_fee || 0))}</div>
+                            <div>Fee Bersih: {formatIDR(Number(before.net_fee || 0))}</div>
+                            <div>Pos: {String(before.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(before.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</div>
+                          </div>
+                          <div className="space-y-1 text-slate-900">
+                            <div className="font-bold uppercase text-emerald-700">Sesudah</div>
+                            <div>Jenis: <strong>{String(after.transaction_type || '-')}</strong></div>
+                            <div>Nominal: <strong>{formatIDR(Number(after.nominal || 0))}</strong></div>
+                            <div>Admin/Bank: <strong>{formatIDR(Number(after.customer_fee || 0))} / {formatIDR(Number(after.external_fee || 0))}</strong></div>
+                            <div>Fee Bersih: <strong className="text-emerald-700">{formatIDR(Number(after.net_fee || 0))}</strong></div>
+                            <div>Pos: <strong>{String(after.balance_account || '') === 'AMANAH_BKLPK' ? 'Aplikasi' : `ATM ${selectedLog.user?.full_name || 'Admin'}`} ({String(after.payment_method || '') === 'TRANSFER' ? 'Transfer' : 'Tunai'})</strong></div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
