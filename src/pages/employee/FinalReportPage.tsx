@@ -8,10 +8,15 @@ import {
   formatIDR,
   formatNumber,
   formatDateID,
+  formatDateTimeID,
   jakartaCurrentMonth,
   getMonthDateRange,
 } from '../../lib/format';
-import { exportFinalMonthlyReportPDF, type PDFKeyValueRow } from '../../lib/exportReports';
+import {
+  exportFinalMonthlyReportPDF,
+  exportOpenSurplusMinusPDF,
+  type PDFKeyValueRow,
+} from '../../lib/exportReports';
 import type { CashAdjustment, Expense } from '../../types/database';
 
 interface MonthlyAccountFee {
@@ -79,7 +84,7 @@ export function FinalReportPage() {
         .order('created_at', { ascending: true }),
       supabase
         .from('cash_adjustments')
-        .select('id, adjustment_type, amount, settled_amount, adjustment_date, remark, status')
+        .select('id, adjustment_type, amount, settled_amount, adjustment_date, remark, status, employee:user_profiles!cash_adjustments_employee_id_fkey(full_name)')
         .eq('branch_id', profile.branch_id)
         .eq('status', 'OPEN')
         .gte('adjustment_date', startDate)
@@ -239,6 +244,41 @@ export function FinalReportPage() {
       bonusRows,
       dailyProfitRows,
       filename: `laporan-akhir-${branchName.toLowerCase().replace(/\s+/g, '-')}-${selectedMonth}`,
+    });
+  };
+
+  const handleExportOpenSurplusMinusPDF = () => {
+    if (!summary) return;
+    let totalSurplus = 0;
+    let totalMinus = 0;
+    const rows = openAdjustments.map((adj, idx) => {
+      const amt = Number(adj.amount || 0);
+      const settled = Number(adj.settled_amount || 0);
+      const remaining = Math.max(0, amt - settled);
+      if (adj.adjustment_type === 'SURPLUS') totalSurplus += remaining;
+      else totalMinus += remaining;
+      return [
+        idx + 1,
+        formatDateID(adj.adjustment_date),
+        adj.adjustment_type === 'SURPLUS' ? 'SURPLUS' : 'MINUS',
+        adj.employee?.full_name || '-',
+        adj.remark || '-',
+        formatIDR(amt),
+        formatIDR(settled),
+        formatIDR(remaining),
+      ];
+    });
+    const net = totalSurplus - totalMinus;
+
+    exportOpenSurplusMinusPDF({
+      branchName,
+      monthLabel,
+      printedAt: formatDateTimeID(new Date().toISOString()),
+      totalSurplusText: formatIDR(totalSurplus),
+      totalMinusText: formatIDR(totalMinus),
+      netText: `${net >= 0 ? '+' : '-'}${formatIDR(Math.abs(net))}`,
+      rows,
+      filename: `laporan-surplus-minus-${branchName.toLowerCase().replace(/\s+/g, '-')}-${selectedMonth}`,
     });
   };
 
@@ -465,15 +505,25 @@ export function FinalReportPage() {
               </div>
             </div>
 
-            {/* Action Button */}
-            <button
-              type="button"
-              onClick={handleExportPDF}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#102A56] py-3.5 text-sm font-extrabold text-white hover:bg-[#193B75]"
-            >
-              <FileDown className="h-4 w-4" />
-              Cetak PDF Laporan Akhir
-            </button>
+            {/* Action Buttons */}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={handleExportOpenSurplusMinusPDF}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400 bg-amber-50 py-3.5 text-sm font-extrabold text-amber-900 hover:bg-amber-100"
+              >
+                <FileDown className="h-4 w-4" />
+                Cetak PDF Surplus / Minus Belum Selesai ({openAdjustments.length} item)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPDF}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#102A56] py-3.5 text-sm font-extrabold text-white hover:bg-[#193B75]"
+              >
+                <FileDown className="h-4 w-4" />
+                Cetak PDF Laporan Akhir
+              </button>
+            </div>
           </>
         )}
       </div>

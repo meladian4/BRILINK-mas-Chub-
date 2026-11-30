@@ -672,3 +672,94 @@ export function exportFinalMonthlyReportPDF(payload: FinalMonthlyReportPDFPayloa
 
   doc.save(`${payload.filename}.pdf`);
 }
+
+export interface OpenSurplusMinusPDFPayload {
+  branchName: string;
+  monthLabel: string;
+  printedAt: string;
+  totalSurplusText: string;
+  totalMinusText: string;
+  netText: string;
+  rows: (string | number)[][];
+  filename: string;
+}
+
+export function exportOpenSurplusMinusPDF(payload: OpenSurplusMinusPDFPayload) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const marginX = 32;
+  const contentW = pageW - marginX * 2;
+  let y = 30;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(180, 83, 9);
+  doc.text('BIGBOOK APPS • LAPORAN SURPLUS / MINUS BELUM SELESAI', marginX, y + 10);
+
+  doc.setFontSize(14);
+  doc.setTextColor(16, 42, 86);
+  doc.text(`OUTLET ${payload.branchName.toUpperCase()}`, marginX, y + 27);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Periode: ${payload.monthLabel}  •  Dicetak: ${payload.printedAt}`, marginX, y + 41);
+
+  doc.setDrawColor(180, 83, 9);
+  doc.setLineWidth(1.5);
+  doc.line(marginX, y + 48, marginX + contentW, y + 48);
+  y += 60;
+
+  // Summary box
+  doc.setFillColor(255, 251, 235);
+  doc.setDrawColor(253, 230, 138);
+  doc.setLineWidth(0.9);
+  doc.roundedRect(marginX, y, contentW, 52, 7, 7, 'FD');
+
+  const colW = contentW / 3;
+  const summaryItems = [
+    { label: 'TOTAL SURPLUS (OPEN)', value: payload.totalSurplusText, color: [22, 163, 74] as [number, number, number] },
+    { label: 'TOTAL MINUS (OPEN)', value: payload.totalMinusText, color: [220, 38, 38] as [number, number, number] },
+    { label: 'SELISIH BERSIH', value: payload.netText, color: [16, 42, 86] as [number, number, number] },
+  ];
+  summaryItems.forEach((item, idx) => {
+    const cx = marginX + idx * colW + 12;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(120, 53, 15);
+    doc.text(item.label, cx, y + 18);
+    doc.setFontSize(11);
+    doc.setTextColor(...item.color);
+    doc.text(item.value, cx, y + 36);
+  });
+  y += 64;
+
+  if (payload.rows.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Tidak ada catatan Surplus / Minus yang belum diselesaikan pada periode ini.', marginX, y + 14);
+  } else {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [['No', 'Tanggal', 'Tipe', 'Karyawan', 'Keterangan', 'Total', 'Terbayar', 'Sisa']],
+      body: payload.rows,
+      styles: { fontSize: 7.5, cellPadding: 4, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 24 },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+  }
+
+  doc.save(`${payload.filename}.pdf`);
+}
