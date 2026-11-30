@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminLayout } from '../../components/AdminLayout';
+import {
+  DateRangeFilter,
+  createInitialDateFilter,
+  resolveDateRange,
+  type DateFilterState,
+} from '../../components/DateRangeFilter';
 import { supabase } from '../../lib/supabase';
 import { formatDateTimeID, formatIDR } from '../../lib/format';
 import type { AuditLog, Branch } from '../../types/database';
@@ -176,6 +182,7 @@ export function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('ALL');
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(() => createInitialDateFilter());
   const [mode, setMode] = useState<'REVERSAL_EDIT' | 'REVERSAL_ONLY' | 'ALL'>('REVERSAL_EDIT');
   const [actionFilter, setActionFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -190,10 +197,16 @@ export function AdminAuditLogsPage() {
   }, []);
 
   const loadLogs = useCallback(async () => {
+    const { startDate, endDate } = resolveDateRange(dateFilter);
+    const startTs = `${startDate}T00:00:00+07:00`;
+    const endTs = `${endDate}T23:59:59.999+07:00`;
+
     if (mode === 'REVERSAL_EDIT') {
       let q = supabase
         .from('audit_logs')
         .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)')
+        .gte('created_at', startTs)
+        .lte('created_at', endTs)
         .order('created_at', { ascending: false })
         .limit(500);
       if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
@@ -215,6 +228,8 @@ export function AdminAuditLogsPage() {
       .select('*, user:user_profiles(full_name, username, role), branch:branches(code, name)', {
         count: 'exact',
       })
+      .gte('created_at', startTs)
+      .lte('created_at', endTs)
       .order('created_at', { ascending: false })
       .range(from, to);
     if (branchId !== 'ALL') q = q.eq('branch_id', branchId);
@@ -223,7 +238,7 @@ export function AdminAuditLogsPage() {
     const { data, count } = await q;
     setLogs((data as AuditLog[]) || []);
     setTotalCount(count ?? 0);
-  }, [branchId, mode, actionFilter, page, pageSize]);
+  }, [branchId, dateFilter, mode, actionFilter, page, pageSize]);
 
   useEffect(() => {
     loadLogs();
@@ -232,7 +247,16 @@ export function AdminAuditLogsPage() {
   return (
     <AdminLayout title="Log Audit & Riwayat Aktivitas">
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <DateRangeFilter
+            value={dateFilter}
+            onChange={(next) => {
+              setDateFilter(next);
+              setPage(0);
+            }}
+            compact
+          />
+          <div className="flex flex-wrap gap-3">
           <select
             value={branchId}
             onChange={(e) => {
@@ -268,6 +292,7 @@ export function AdminAuditLogsPage() {
             placeholder="Filter aksi (misal: REVERSAL, PRICE, ADJUST)..."
             className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
+          </div>
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
