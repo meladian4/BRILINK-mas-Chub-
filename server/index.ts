@@ -155,6 +155,11 @@ const RELATIONS: Record<string, Record<string, RelDef>> = {
   sales: {
     branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
     employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
+    items: { table: 'sale_items', localCol: 'id', foreignCol: 'sale_id', many: true },
+  },
+  sale_items: {
+    sale: { table: 'sales', localCol: 'sale_id', foreignCol: 'id', many: false },
+    product: { table: 'products', localCol: 'product_id', foreignCol: 'id', many: false },
   },
   operational_notifications: {
     branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
@@ -372,6 +377,10 @@ app.post('/api/query', async (req, res) => {
         else if (f.op === 'gte') whereParts.push(`"${f.col}" >= $${idx}`);
         else if (f.op === 'lte') whereParts.push(`"${f.col}" <= $${idx}`);
         else if (f.op === 'ilike') whereParts.push(`"${f.col}" ILIKE $${idx}`);
+        else if (f.op === 'in') {
+          if (!Array.isArray(f.val)) throw new Error('Nilai filter IN harus berupa array.');
+          whereParts.push(`"${f.col}" = ANY($${idx})`);
+        }
         else throw new Error(`Operator tidak didukung: ${f.op}`);
       }
       const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';

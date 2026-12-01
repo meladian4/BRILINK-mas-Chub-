@@ -135,7 +135,7 @@ export function ProductSalesPage() {
       supabase
         .from('sales')
         .select(
-          'id, total_amount, total_gross_profit, sold_at, notes, status, reversal_reason, reversed_at, employee:user_profiles(full_name), items:sale_items(quantity, subtotal, product:products(name))'
+          'id, total_amount, total_gross_profit, sold_at, notes, status, reversal_reason, reversed_at, employee:user_profiles(full_name)'
         )
         .eq('branch_id', profile.branch_id)
         .gte('sale_date', startDate)
@@ -170,7 +170,37 @@ export function ProductSalesPage() {
         .order('sold_at', { ascending: false }),
     ]);
     setProducts((prods as ProductWithDetails[]) || []);
-    setTodaySales((sales as unknown as SaleRow[]) || []);
+    const baseSales = (sales as unknown as SaleRow[]) || [];
+    const saleIds = baseSales.map((s) => s.id).filter(Boolean);
+    if (saleIds.length > 0) {
+      const { data: saleItemsData } = await supabase
+        .from('sale_items')
+        .select('sale_id, quantity, subtotal, product:products(name)')
+        .in('sale_id', saleIds);
+      const itemsBySaleId = new Map<string, SaleRow['items']>();
+      for (const row of (saleItemsData as unknown as Array<{
+        sale_id: string;
+        quantity: number;
+        subtotal: number;
+        product?: { name: string } | null;
+      }>) || []) {
+        const list = itemsBySaleId.get(row.sale_id) || [];
+        list.push({
+          quantity: row.quantity,
+          subtotal: row.subtotal,
+          product: row.product ?? null,
+        });
+        itemsBySaleId.set(row.sale_id, list);
+      }
+      setTodaySales(
+        baseSales.map((s) => ({
+          ...s,
+          items: itemsBySaleId.get(s.id) || [],
+        }))
+      );
+    } else {
+      setTodaySales([]);
+    }
     setDigitalSales((digSales as unknown as DigitalSaleRow[]) || []);
     setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
     setDigitalWalletBalance(Number(drawerRow?.digital_wallet_balance ?? 0));

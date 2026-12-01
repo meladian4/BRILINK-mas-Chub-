@@ -108,6 +108,11 @@ class QueryBuilder {
     return this;
   }
 
+  in(col: string, val: unknown[]) {
+    this.filters.push({ op: 'in', col, val });
+    return this;
+  }
+
   order(col: string, opts?: { ascending?: boolean }) {
     this.orders.push({ col, ascending: opts?.ascending ?? true });
     return this;
