@@ -173,7 +173,7 @@ export function AdminDashboardPage() {
       status: string;
       employee?: { full_name: string; username: string } | null;
     }>) || []) {
-      if (tx.status !== 'SUCCESS' && tx.status !== 'REVERSED') continue;
+      if (tx.status !== 'SUCCESS' && tx.status !== 'REVERSAL') continue;
       const row = adminMap.get(tx.employee_id) || {
         employee_id: tx.employee_id,
         full_name: tx.employee?.full_name || 'Admin',
