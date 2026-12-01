@@ -18,6 +18,8 @@ import {
   TrendingUp,
   Boxes,
   RefreshCw,
+  X,
+  Users,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -29,7 +31,7 @@ import {
   jakartaCurrentMonth,
   getMonthDateRange,
 } from '../../lib/format';
-import type { Branch, FinancialSummaryResponse } from '../../types/database';
+import type { Branch, BranchFinancialSummary, FinancialSummaryResponse } from '../../types/database';
 
 export function AdminDashboardPage() {
   const [mode, setMode] = useState<'today' | 'month' | 'custom'>('today');
@@ -39,8 +41,23 @@ export function AdminDashboardPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>('ALL');
   const [branchesList, setBranchesList] = useState<Branch[]>([]);
   const [summary, setSummary] = useState<FinancialSummaryResponse | null>(null);
+  const [surplusByBranch, setSurplusByBranch] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [responseMs, setResponseMs] = useState<number | null>(null);
+  const [branchDetailTarget, setBranchDetailTarget] = useState<BranchFinancialSummary | null>(null);
+  const [branchDetailLoading, setBranchDetailLoading] = useState(false);
+  const [branchAdminRows, setBranchAdminRows] = useState<
+    Array<{
+      employee_id: string;
+      full_name: string;
+      username: string;
+      tx_count: number;
+      total_nominal: number;
+      total_fee: number;
+      surplus_shortage: number;
+    }>
+  >([]);
+  const [branchFeeBriTotal, setBranchFeeBriTotal] = useState(0);
 
   const effectiveRange = useMemo(() => {
     if (mode === 'today') {
@@ -66,15 +83,123 @@ export function AdminDashboardPage() {
   const loadSummary = useCallback(async () => {
     setLoading(true);
     const t0 = performance.now();
-    const { data } = await supabase.rpc('rpc_get_financial_summary', {
-      p_start_date: effectiveRange.start,
-      p_end_date: effectiveRange.end,
-      p_branch_id: selectedBranchId === 'ALL' ? null : selectedBranchId,
-    });
+    let srQuery = supabase
+      .from('shift_reports')
+      .select('branch_id, surplus_shortage')
+      .gte('report_date', effectiveRange.start)
+      .lte('report_date', effectiveRange.end);
+    if (selectedBranchId !== 'ALL') {
+      srQuery = srQuery.eq('branch_id', selectedBranchId);
+    }
+    const [{ data }, { data: srData }] = await Promise.all([
+      supabase.rpc('rpc_get_financial_summary', {
+        p_start_date: effectiveRange.start,
+        p_end_date: effectiveRange.end,
+        p_branch_id: selectedBranchId === 'ALL' ? null : selectedBranchId,
+      }),
+      srQuery,
+    ]);
     setResponseMs(Math.round(performance.now() - t0));
     if (data) setSummary(data as FinancialSummaryResponse);
+    const sMap: Record<string, number> = {};
+    for (const row of (srData as Array<{ branch_id: string; surplus_shortage: number }>) || []) {
+      sMap[row.branch_id] = (sMap[row.branch_id] || 0) + Number(row.surplus_shortage || 0);
+    }
+    setSurplusByBranch(sMap);
     setLoading(false);
   }, [effectiveRange.start, effectiveRange.end, selectedBranchId]);
+
+  const openBranchDetail = async (b: BranchFinancialSummary) => {
+    setBranchDetailTarget(b);
+    setBranchDetailLoading(true);
+    setBranchAdminRows([]);
+    setBranchFeeBriTotal(0);
+
+    const [{ data: txData }, { data: srData }, { data: frData }] = await Promise.all([
+      supabase
+        .from('brilink_transactions')
+        .select('employee_id, nominal, net_fee, status, employee:user_profiles(full_name, username)')
+        .eq('branch_id', b.branch_id)
+        .gte('transaction_date', effectiveRange.start)
+        .lte('transaction_date', effectiveRange.end),
+      supabase
+        .from('shift_reports')
+        .select('employee_id, surplus_shortage, employee:user_profiles(full_name, username)')
+        .eq('branch_id', b.branch_id)
+        .gte('report_date', effectiveRange.start)
+        .lte('report_date', effectiveRange.end),
+      supabase
+        .from('fee_records')
+        .select('amount, fee_source:fee_sources(code)')
+        .eq('branch_id', b.branch_id)
+        .gte('record_date', effectiveRange.start)
+        .lte('record_date', effectiveRange.end),
+    ]);
+
+    const adminMap = new Map<
+      string,
+      {
+        employee_id: string;
+        full_name: string;
+        username: string;
+        tx_count: number;
+        total_nominal: number;
+        total_fee: number;
+        surplus_shortage: number;
+      }
+    >();
+
+    for (const tx of (txData as unknown as Array<{
+      employee_id: string;
+      nominal: number;
+      net_fee: number;
+      status: string;
+      employee?: { full_name: string; username: string } | null;
+    }>) || []) {
+      if (tx.status !== 'SUCCESS' && tx.status !== 'REVERSED') continue;
+      const row = adminMap.get(tx.employee_id) || {
+        employee_id: tx.employee_id,
+        full_name: tx.employee?.full_name || 'Admin',
+        username: tx.employee?.username || '-',
+        tx_count: 0,
+        total_nominal: 0,
+        total_fee: 0,
+        surplus_shortage: 0,
+      };
+      row.tx_count += tx.status === 'SUCCESS' ? 1 : -1;
+      row.total_nominal += Number(tx.nominal || 0);
+      row.total_fee += Number(tx.net_fee || 0);
+      adminMap.set(tx.employee_id, row);
+    }
+
+    for (const sr of (srData as unknown as Array<{
+      employee_id: string;
+      surplus_shortage: number;
+      employee?: { full_name: string; username: string } | null;
+    }>) || []) {
+      const val = Number(sr.surplus_shortage || 0);
+      if (val === 0 && !adminMap.has(sr.employee_id)) continue;
+      const row = adminMap.get(sr.employee_id) || {
+        employee_id: sr.employee_id,
+        full_name: sr.employee?.full_name || 'Admin',
+        username: sr.employee?.username || '-',
+        tx_count: 0,
+        total_nominal: 0,
+        total_fee: 0,
+        surplus_shortage: 0,
+      };
+      row.surplus_shortage += val;
+      adminMap.set(sr.employee_id, row);
+    }
+
+    const briSum = ((frData as unknown as Array<{ amount: number; fee_source?: { code: string } | null }>) || [])
+      .filter((r) => r.fee_source?.code === 'FEE_BRI')
+      .reduce((s, r) => s + Number(r.amount || 0), 0);
+
+    setBranchAdminRows(Array.from(adminMap.values()).sort((a, b2) => b2.total_fee - a.total_fee));
+    setBranchFeeBriTotal(briSum);
+    setBranchDetailLoading(false);
+  };
 
   useEffect(() => {
     loadSummary();
@@ -423,16 +548,25 @@ export function AdminDashboardPage() {
 
         {/* 8-Branch Overview — Desktop Table + Mobile Cards */}
         <div className="fintech-card overflow-hidden">
-          <div className="border-b border-slate-200 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
             <h2 className="text-sm font-extrabold text-[#102A56]">
               Ringkasan Kinerja Cabang 1 — Cabang 8
             </h2>
+            <span className="text-[11px] font-medium text-slate-500">
+              Ketuk / klik cabang untuk lihat detail cabang &amp; per admin
+            </span>
           </div>
 
           {/* Mobile Card List (no horizontal scroll on phone) */}
           <div className="divide-y divide-slate-100 md:hidden">
-            {(summary?.branches || []).map((b) => (
-              <div key={b.branch_id} className="space-y-3 p-4">
+            {(summary?.branches || []).map((b) => {
+              const branchSurplus = surplusByBranch[b.branch_id] || 0;
+              return (
+              <div
+                key={b.branch_id}
+                onClick={() => openBranchDetail(b)}
+                className="cursor-pointer space-y-3 p-4 transition active:bg-slate-50"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-sm font-extrabold text-[#102A56]">{b.branch_name}</div>
@@ -477,14 +611,30 @@ export function AdminDashboardPage() {
                       {formatIDR(b.operational_expenses)}
                     </div>
                   </div>
+                  <div className="col-span-2 flex items-center justify-between border-t border-slate-200/80 pt-2">
+                    <span className="text-slate-500">Surplus / Minus</span>
+                    <span
+                      className={`font-extrabold tabular-nums ${
+                        branchSurplus > 0
+                          ? 'text-emerald-700'
+                          : branchSurplus < 0
+                            ? 'text-red-600'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {branchSurplus > 0 ? '+' : ''}
+                      {formatIDR(branchSurplus)}
+                    </span>
+                  </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Desktop Table */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[920px] text-left text-xs">
+            <table className="w-full min-w-[980px] text-left text-xs">
               <thead className="bg-[#F3F6FA] text-slate-600">
                 <tr>
                   <th className="px-5 py-3.5 font-bold">Cabang</th>
@@ -494,6 +644,7 @@ export function AdminDashboardPage() {
                   <th className="px-3 py-3.5 text-right font-bold">Laba BRILink</th>
                   <th className="px-3 py-3.5 text-right font-bold">Laba Toko</th>
                   <th className="px-3 py-3.5 text-right font-bold">Saldo Terakhir</th>
+                  <th className="px-3 py-3.5 text-right font-bold">Surplus / Minus</th>
                   <th className="px-3 py-3.5 text-right font-bold">Nilai Stok</th>
                   <th className="px-4 py-3.5 font-bold">Shift / Handover</th>
                 </tr>
@@ -504,8 +655,13 @@ export function AdminDashboardPage() {
                     b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses;
                   const branchStoreProfit =
                     b.accessories_gross_profit + b.beverage_gross_profit + b.other_gross_profit;
+                  const branchSurplus = surplusByBranch[b.branch_id] || 0;
                   return (
-                  <tr key={b.branch_id} className="transition hover:bg-[#F3F6FA]/60">
+                  <tr
+                    key={b.branch_id}
+                    onClick={() => openBranchDetail(b)}
+                    className="cursor-pointer transition hover:bg-[#F3F6FA]/80"
+                  >
                     <td className="px-5 py-3.5">
                       <div className="text-sm font-bold text-[#102A56]">{b.branch_name}</div>
                       <div className="text-[11px] text-slate-500">{b.branch_code}</div>
@@ -531,6 +687,18 @@ export function AdminDashboardPage() {
                     </td>
                     <td className="px-3 py-3.5 text-right text-sm font-bold tabular-nums text-[#102A56]">
                       {formatIDR(b.latest_total_balance)}
+                    </td>
+                    <td
+                      className={`px-3 py-3.5 text-right text-sm font-bold tabular-nums ${
+                        branchSurplus > 0
+                          ? 'text-emerald-700'
+                          : branchSurplus < 0
+                            ? 'text-red-600'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {branchSurplus > 0 ? '+' : ''}
+                      {formatIDR(branchSurplus)}
                     </td>
                     <td className="px-3 py-3.5 text-right tabular-nums">
                       <div className="font-semibold text-[#102A56]">{formatIDR(b.stock_value)}</div>
@@ -567,6 +735,148 @@ export function AdminDashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Modal Detail Cabang & Per Admin */}
+      {branchDetailTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#102A56]">
+                  Detail Cabang — {branchDetailTarget.branch_name} ({branchDetailTarget.branch_code})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Periode:{' '}
+                  {effectiveRange.start === effectiveRange.end
+                    ? effectiveRange.start
+                    : `${effectiveRange.start} s/d ${effectiveRange.end}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBranchDetailTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const b = branchDetailTarget;
+              const bBrilinkProfit = b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses;
+              const bStoreProfit = b.accessories_gross_profit + b.beverage_gross_profit + b.other_gross_profit;
+              const bSurplus = surplusByBranch[b.branch_id] || 0;
+              return (
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
+                  <div>
+                    <div className="text-slate-500">Trx BRILink</div>
+                    <div className="text-sm font-extrabold tabular-nums text-[#102A56]">
+                      {formatNumber(b.brilink_tx_count)} trx
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Fee BRILink</div>
+                    <div className="text-sm font-extrabold tabular-nums text-[#2563EB]">
+                      {formatIDR(b.brilink_net_fee + b.fee_sources_operating)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Laba BRILink</div>
+                    <div className={`text-sm font-extrabold tabular-nums ${bBrilinkProfit >= 0 ? 'text-[#2563EB]' : 'text-red-600'}`}>
+                      {formatIDR(bBrilinkProfit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Laba Toko</div>
+                    <div className="text-sm font-extrabold tabular-nums text-[#16A34A]">
+                      {formatIDR(bStoreProfit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Biaya Ops</div>
+                    <div className="font-bold tabular-nums text-red-600">{formatIDR(b.operational_expenses)}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Fee BRI</div>
+                    <div className="font-bold tabular-nums text-[#2563EB]">
+                      {branchDetailLoading ? '...' : formatIDR(branchFeeBriTotal)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Saldo Terakhir</div>
+                    <div className="font-bold tabular-nums text-[#102A56]">{formatIDR(b.latest_total_balance)}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Surplus / Minus</div>
+                    <div
+                      className={`font-extrabold tabular-nums ${
+                        bSurplus > 0 ? 'text-emerald-700' : bSurplus < 0 ? 'text-red-600' : 'text-slate-600'
+                      }`}
+                    >
+                      {bSurplus > 0 ? '+' : ''}
+                      {formatIDR(bSurplus)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="space-y-2">
+              <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#102A56]">
+                <Users className="h-4 w-4 text-[#2563EB]" /> Rincian Per Admin Cabang
+              </h4>
+              {branchDetailLoading ? (
+                <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500">
+                  Memuat data per admin...
+                </div>
+              ) : branchAdminRows.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500">
+                  Belum ada transaksi admin pada periode ini.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+                  {branchAdminRows.map((adm) => (
+                    <div key={adm.employee_id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                      <div>
+                        <div className="text-sm font-bold text-[#102A56]">{adm.full_name}</div>
+                        <div className="text-slate-500">
+                          @{adm.username} • {formatNumber(adm.tx_count)} trx • Nominal {formatIDR(adm.total_nominal)}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div className="text-sm font-extrabold text-[#16A34A]">
+                          +{formatIDR(adm.total_fee)}
+                        </div>
+                        {adm.surplus_shortage !== 0 && (
+                          <div
+                            className={`text-[11px] font-bold ${
+                              adm.surplus_shortage > 0 ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {adm.surplus_shortage > 0 ? 'Surplus +' : 'Minus '}
+                            {formatIDR(adm.surplus_shortage)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setBranchDetailTarget(null)}
+                className="rounded-xl bg-[#102A56] px-4 py-2 text-xs font-bold text-white hover:bg-[#193B75]"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 }
