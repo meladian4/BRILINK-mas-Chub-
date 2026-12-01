@@ -102,6 +102,9 @@ export interface CloseShiftPDFPayload {
   expenseTotalLabel: string;
   expenseRows: [string, string, string][];
   operationalChecks: [string, string, string][];
+  todayDateLabel?: string;
+  todayFeeAccounts?: [string, string, string][];
+  todaySummaryRows?: PDFKeyValueRow[];
   monthlyFeeAccounts: [string, string, string][];
   monthlyFeeSummaryRows: PDFKeyValueRow[];
   filename: string;
@@ -315,6 +318,43 @@ export function exportCloseShiftPDF(payload: CloseShiftPDFPayload) {
     margin: { left: marginX, right: marginX },
   });
   y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 12;
+
+  // 5b. FEE HARI INI PER ADMIN, FEE BRI HARI INI & SURPLUS / MINUS CABANG
+  if (payload.todayFeeAccounts || payload.todaySummaryRows) {
+    ensureSpace(90);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(16, 42, 86);
+    doc.text(
+      `FEE HARI INI PER ADMIN & SURPLUS / MINUS${payload.todayDateLabel ? ` (${payload.todayDateLabel})` : ''}`,
+      marginX,
+      y + 10
+    );
+    y += 16;
+
+    const todayRows =
+      payload.todayFeeAccounts && payload.todayFeeAccounts.length > 0
+        ? payload.todayFeeAccounts
+        : [['Belum ada transaksi BRILink hari ini', '-', 'Rp0']];
+
+    autoTable(doc, {
+      startY: y,
+      head: [['Akun Admin', 'Transaksi Hari Ini', 'Fee BRILink Hari Ini']],
+      body: todayRows,
+      styles: { fontSize: 8.2, cellPadding: 4.5, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.5 },
+      headStyles: { fillColor: [243, 246, 250], textColor: [16, 42, 86], fontStyle: 'bold' },
+      columnStyles: { 2: { halign: 'right', fontStyle: 'bold', textColor: [22, 163, 74] } },
+      margin: { left: marginX, right: marginX },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 30) + 8;
+
+    if (payload.todaySummaryRows && payload.todaySummaryRows.length > 0) {
+      drawKeyValueCard('Ringkasan Hari Ini (Fee BRI & Surplus / Minus)', payload.todaySummaryRows, {
+        bg: [248, 250, 252],
+        border: [203, 213, 225],
+      });
+    }
+  }
 
   // 6. 5. AKUMULASI FEE BULANAN OUTLET
   if (payload.monthlyFeeAccounts.length > 0 || payload.monthlyFeeSummaryRows.length > 0) {

@@ -21,6 +21,7 @@ import {
   formatIDR,
   formatDateTimeID,
   jakartaCurrentMonth,
+  jakartaTodayISO,
   getMonthDateRange,
 } from '../../lib/format';
 import { calculateBalanceTotal } from '../../lib/finance';
@@ -65,6 +66,11 @@ export function ShiftReportPage() {
   const [recon, setRecon] = useState<ShiftReconciliation | null>(null);
   const [shiftExpenses, setShiftExpenses] = useState<Expense[]>([]);
   const [monthlyFeeSummary, setMonthlyFeeSummary] = useState<BranchMonthlyFeeSummary | null>(null);
+  const [todayFeeAccounts, setTodayFeeAccounts] = useState<MonthlyAccountFee[]>([]);
+  const [savedTodayFeeBri, setSavedTodayFeeBri] = useState(0);
+  const [todaySurplusReports, setTodaySurplusReports] = useState<
+    Array<{ id: string; surplus_shortage: number; employee?: { full_name: string } | null }>
+  >([]);
   const [feeSources, setFeeSources] = useState<FeeSource[]>([]);
   const [history, setHistory] = useState<Shift[]>([]);
   const [historyDateFilter, setHistoryDateFilter] = useState<DateFilterState>(() => ({
@@ -200,8 +206,16 @@ export function ShiftReportPage() {
         setCloseApps([{ id: 'amanah', name: 'Amanah / BKLPK', amount: 0 }]);
       }
 
+      const todayIso = jakartaTodayISO();
       const { startDate, endDate } = getMonthDateRange(jakartaCurrentMonth());
-      const [{ data: reconData }, { data: expData }, { data: monthlyFeeData }] = await Promise.all([
+      const [
+        { data: reconData },
+        { data: expData },
+        { data: monthlyFeeData },
+        { data: todayTxData },
+        { data: todayFeeRecData },
+        { data: todayReportData },
+      ] = await Promise.all([
         supabase.rpc('rpc_get_shift_reconciliation', {
           p_shift_id: currentOpen.id,
         }),
@@ -214,13 +228,71 @@ export function ShiftReportPage() {
           .order('expense_date', { ascending: false })
           .order('created_at', { ascending: false }),
         supabase.rpc('rpc_get_branch_monthly_fee_by_account', {}),
+        supabase
+          .from('brilink_transactions')
+          .select('employee_id, net_fee, status, employee:user_profiles(full_name, username)')
+          .eq('branch_id', profile.branch_id)
+          .eq('transaction_date', todayIso),
+        supabase
+          .from('fee_records')
+          .select('amount, fee_source:fee_sources(code)')
+          .eq('branch_id', profile.branch_id)
+          .eq('record_date', todayIso),
+        supabase
+          .from('shift_reports')
+          .select('id, surplus_shortage, employee:user_profiles(full_name)')
+          .eq('branch_id', profile.branch_id)
+          .eq('report_date', todayIso),
       ]);
       setRecon((reconData as ShiftReconciliation) || null);
       setShiftExpenses((expData as Expense[]) || []);
       setMonthlyFeeSummary((monthlyFeeData as BranchMonthlyFeeSummary) || null);
+
+      const accMap = new Map<string, MonthlyAccountFee>();
+      for (const tx of (todayTxData as unknown as Array<{
+        employee_id: string;
+        net_fee: number;
+        status: string;
+        employee?: { full_name: string; username: string } | null;
+      }>) || []) {
+        if (tx.status !== 'SUCCESS' && tx.status !== 'REVERSED') continue;
+        const existing = accMap.get(tx.employee_id) || {
+          employee_id: tx.employee_id,
+          full_name: tx.employee?.full_name || 'Admin',
+          username: tx.employee?.username || '-',
+          default_shift: null,
+          tx_count: 0,
+          total_brilink_fee: 0,
+        };
+        existing.tx_count += tx.status === 'SUCCESS' ? 1 : -1;
+        existing.total_brilink_fee += Number(tx.net_fee || 0);
+        accMap.set(tx.employee_id, existing);
+      }
+      setTodayFeeAccounts(
+        Array.from(accMap.values()).sort((a, b) => b.total_brilink_fee - a.total_brilink_fee)
+      );
+
+      const feeBriSum = ((todayFeeRecData as unknown as Array<{
+        amount: number;
+        fee_source?: { code: string } | null;
+      }>) || [])
+        .filter((fr) => fr.fee_source?.code === 'FEE_BRI')
+        .reduce((sum, fr) => sum + Number(fr.amount || 0), 0);
+      setSavedTodayFeeBri(feeBriSum);
+
+      setTodaySurplusReports(
+        ((todayReportData as unknown as Array<{
+          id: string;
+          surplus_shortage: number;
+          employee?: { full_name: string } | null;
+        }>) || []).filter((r) => Number(r.surplus_shortage || 0) !== 0)
+      );
     } else {
       setRecon(null);
       setShiftExpenses([]);
+      setTodayFeeAccounts([]);
+      setSavedTodayFeeBri(0);
+      setTodaySurplusReports([]);
 
       // Auto-populate opening balances ONLY from same-month previous shift; new month starts at Rp0 for fresh capital input
       const currentMonth = jakartaCurrentMonth();
@@ -525,6 +597,48 @@ export function ShiftReportPage() {
       ['LINGKUNGAN OUTLET', envStatus === 'NORMAL' ? 'Normal' : 'Bermasalah', envNotes.trim() || '-'],
     ];
 
+    const todayIso = jakartaTodayISO();
+    const todayTotalBrilinkFee = todayFeeAccounts.reduce((sum, acc) => sum + acc.total_brilink_fee, 0);
+    const todayTotalFeeBri = savedTodayFeeBri + feeBriAmount;
+    const todaySavedSurplus = todaySurplusReports.reduce((sum, r) => sum + Number(r.surplus_shortage || 0), 0);
+    const todayTotalSurplus = todaySavedSurplus + surplusShortage;
+
+    const todayFeeRows: [string, string, string][] = todayFeeAccounts.map((acc) => [
+      `${acc.full_name} (@${acc.username})`,
+      `${acc.tx_count} trx berhasil`,
+      `+${formatIDR(acc.total_brilink_fee)}`,
+    ]);
+
+    const todaySummaryRows: PDFKeyValueRow[] = [
+      { label: 'Total Fee BRILink Hari Ini', value: `+${formatIDR(todayTotalBrilinkFee)}`, tone: 'emerald' },
+      {
+        label: `Fee BRI Hari Ini${feeBriAmount > 0 ? ' (+ input shift ini)' : ''}`,
+        value: `+${formatIDR(todayTotalFeeBri)}`,
+        tone: 'blue',
+      },
+      ...todaySurplusReports.map((r) => ({
+        label: `Surplus / Minus (${r.employee?.full_name || 'Shift Sebelumnya'})`,
+        value: `${r.surplus_shortage > 0 ? '+' : ''}${formatIDR(r.surplus_shortage)}`,
+        tone: (r.surplus_shortage > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+      })),
+      ...(surplusShortage !== 0
+        ? [
+            {
+              label: `Surplus / Minus Shift Ini${surplusRemark.trim() ? ` (${surplusRemark.trim()})` : ''}`,
+              value: `${surplusShortage > 0 ? '+' : ''}${formatIDR(surplusShortage)}`,
+              tone: (surplusShortage > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+            },
+          ]
+        : []),
+      {
+        label: 'Total Surplus / Minus Cabang (Hari Ini)',
+        value: `${todayTotalSurplus > 0 ? '+' : ''}${formatIDR(todayTotalSurplus)}`,
+        tone: todayTotalSurplus > 0 ? 'emerald' : todayTotalSurplus < 0 ? 'red' : 'slate',
+        bold: true,
+        dividerBefore: true,
+      },
+    ];
+
     const monthlyFeeAccounts: [string, string, string][] = (monthlyFeeSummary?.accounts || []).map((acc) => [
       `${acc.full_name} (@${acc.username})`,
       `${acc.tx_count} trx berhasil`,
@@ -564,6 +678,9 @@ export function ShiftReportPage() {
       expenseTotalLabel: formatIDR(totalExpensesMonth),
       expenseRows,
       operationalChecks,
+      todayDateLabel: todayIso,
+      todayFeeAccounts: todayFeeRows,
+      todaySummaryRows,
       monthlyFeeAccounts,
       monthlyFeeSummaryRows,
       filename: `laporan-tutup-shift-${ym}`,
@@ -1297,6 +1414,118 @@ export function ShiftReportPage() {
                   </div>
                 ))}
               </div>
+
+              {/* FEE HARI INI PER ADMIN, FEE BRI HARI INI & SURPLUS / MINUS CABANG */}
+              {(() => {
+                const todayTotalBrilinkFee = todayFeeAccounts.reduce((sum, acc) => sum + acc.total_brilink_fee, 0);
+                const todayTotalFeeBri = savedTodayFeeBri + feeBriAmount;
+                const todaySavedSurplus = todaySurplusReports.reduce(
+                  (sum, r) => sum + Number(r.surplus_shortage || 0),
+                  0
+                );
+                const todayTotalSurplus = todaySavedSurplus + surplusShortage;
+                return (
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-bold text-[#102A56]">
+                          FEE HARI INI PER ADMIN &amp; SURPLUS / MINUS ({jakartaTodayISO()})
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Rekap laba BRILink per akun admin, Fee BRI, dan Surplus/Minus cabang hari ini.
+                        </p>
+                      </div>
+                      <span className="rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-extrabold tabular-nums text-emerald-700">
+                        Total Fee Hari Ini: +{formatIDR(todayTotalBrilinkFee + todayTotalFeeBri)}
+                      </span>
+                    </div>
+
+                    {todayFeeAccounts.length === 0 ? (
+                      <div className="rounded-xl border border-slate-200 bg-[#F3F6FA]/70 px-3.5 py-3 text-xs text-slate-500">
+                        Belum ada transaksi BRILink hari ini.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-[#F3F6FA]/70 px-3.5">
+                        {todayFeeAccounts.map((acc) => (
+                          <div key={acc.employee_id} className="flex items-center justify-between py-3 text-sm">
+                            <div>
+                              <div className="font-bold text-[#102A56]">{acc.full_name}</div>
+                              <div className="text-xs text-slate-500">
+                                @{acc.username} • {acc.tx_count} trx berhasil hari ini
+                              </div>
+                            </div>
+                            <span className="text-base font-extrabold tabular-nums text-[#16A34A]">
+                              +{formatIDR(acc.total_brilink_fee)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>Total Fee BRILink Hari Ini</span>
+                        <span className="font-bold tabular-nums text-[#16A34A]">
+                          +{formatIDR(todayTotalBrilinkFee)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>
+                          Fee BRI Hari Ini
+                          {feeBriAmount > 0 ? ' (+ input shift ini)' : ''}
+                        </span>
+                        <span className="font-bold tabular-nums text-[#2563EB]">
+                          +{formatIDR(todayTotalFeeBri)}
+                        </span>
+                      </div>
+                      {todaySurplusReports.map((r) => (
+                        <div key={r.id} className="flex items-center justify-between text-xs text-slate-600">
+                          <span>Surplus / Minus ({r.employee?.full_name || 'Shift Sebelumnya'})</span>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              r.surplus_shortage >= 0 ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {r.surplus_shortage > 0 ? '+' : ''}
+                            {formatIDR(r.surplus_shortage)}
+                          </span>
+                        </div>
+                      ))}
+                      {surplusShortage !== 0 && (
+                        <div className="flex items-center justify-between text-xs text-slate-600">
+                          <span>
+                            Surplus / Minus Shift Ini
+                            {surplusRemark.trim() ? ` (${surplusRemark.trim()})` : ''}
+                          </span>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              surplusShortage >= 0 ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {surplusShortage > 0 ? '+' : ''}
+                            {formatIDR(surplusShortage)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between border-t border-slate-200 pt-2 font-extrabold text-[#102A56]">
+                        <span>Surplus / Minus Cabang (Hari Ini)</span>
+                        <span
+                          className={`text-base tabular-nums ${
+                            todayTotalSurplus > 0
+                              ? 'text-emerald-700'
+                              : todayTotalSurplus < 0
+                                ? 'text-red-600'
+                                : 'text-slate-700'
+                          }`}
+                        >
+                          {todayTotalSurplus > 0 ? '+' : ''}
+                          {formatIDR(todayTotalSurplus)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 5. AKUMULASI FEE BULANAN OUTLET (Laba BRILink per Akun Admin) */}
               {monthlyFeeSummary && (
