@@ -58,6 +58,16 @@ export function AdminDashboardPage() {
     }>
   >([]);
   const [branchFeeBriTotal, setBranchFeeBriTotal] = useState(0);
+  const [branchOpenAdjustments, setBranchOpenAdjustments] = useState<
+    Array<{
+      id: string;
+      adjustment_date: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      remaining: number;
+      remark: string;
+      employee_name: string;
+    }>
+  >([]);
 
   const effectiveRange = useMemo(() => {
     if (mode === 'today') {
@@ -83,27 +93,33 @@ export function AdminDashboardPage() {
   const loadSummary = useCallback(async () => {
     setLoading(true);
     const t0 = performance.now();
-    let srQuery = supabase
-      .from('shift_reports')
-      .select('branch_id, surplus_shortage')
-      .gte('report_date', effectiveRange.start)
-      .lte('report_date', effectiveRange.end);
+    let caQuery = supabase
+      .from('cash_adjustments')
+      .select('branch_id, adjustment_type, amount, settled_amount')
+      .eq('status', 'OPEN');
     if (selectedBranchId !== 'ALL') {
-      srQuery = srQuery.eq('branch_id', selectedBranchId);
+      caQuery = caQuery.eq('branch_id', selectedBranchId);
     }
-    const [{ data }, { data: srData }] = await Promise.all([
+    const [{ data }, { data: caData }] = await Promise.all([
       supabase.rpc('rpc_get_financial_summary', {
         p_start_date: effectiveRange.start,
         p_end_date: effectiveRange.end,
         p_branch_id: selectedBranchId === 'ALL' ? null : selectedBranchId,
       }),
-      srQuery,
+      caQuery,
     ]);
     setResponseMs(Math.round(performance.now() - t0));
     if (data) setSummary(data as FinancialSummaryResponse);
     const sMap: Record<string, number> = {};
-    for (const row of (srData as Array<{ branch_id: string; surplus_shortage: number }>) || []) {
-      sMap[row.branch_id] = (sMap[row.branch_id] || 0) + Number(row.surplus_shortage || 0);
+    for (const row of (caData as Array<{
+      branch_id: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      amount: number;
+      settled_amount: number;
+    }>) || []) {
+      const rem = Math.max(0, Number(row.amount || 0) - Number(row.settled_amount || 0));
+      const signed = row.adjustment_type === 'SURPLUS' ? rem : -rem;
+      sMap[row.branch_id] = (sMap[row.branch_id] || 0) + signed;
     }
     setSurplusByBranch(sMap);
     setLoading(false);
@@ -114,8 +130,9 @@ export function AdminDashboardPage() {
     setBranchDetailLoading(true);
     setBranchAdminRows([]);
     setBranchFeeBriTotal(0);
+    setBranchOpenAdjustments([]);
 
-    const [{ data: txData }, { data: srData }, { data: frData }] = await Promise.all([
+    const [{ data: txData }, { data: caOpenData }, { data: frData }] = await Promise.all([
       supabase
         .from('brilink_transactions')
         .select('employee_id, nominal, net_fee, status, employee:user_profiles(full_name, username)')
@@ -123,11 +140,11 @@ export function AdminDashboardPage() {
         .gte('transaction_date', effectiveRange.start)
         .lte('transaction_date', effectiveRange.end),
       supabase
-        .from('shift_reports')
-        .select('employee_id, surplus_shortage, employee:user_profiles(full_name, username)')
+        .from('cash_adjustments')
+        .select('id, employee_id, adjustment_date, adjustment_type, amount, settled_amount, remark, employee:user_profiles(full_name, username)')
         .eq('branch_id', b.branch_id)
-        .gte('report_date', effectiveRange.start)
-        .lte('report_date', effectiveRange.end),
+        .eq('status', 'OPEN')
+        .order('created_at', { ascending: false }),
       supabase
         .from('fee_records')
         .select('amount, fee_source:fee_sources(code)')
@@ -172,24 +189,40 @@ export function AdminDashboardPage() {
       adminMap.set(tx.employee_id, row);
     }
 
-    for (const sr of (srData as unknown as Array<{
+    const openAdjList: Array<{
+      id: string;
+      adjustment_date: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      remaining: number;
+      remark: string;
+      employee_name: string;
+    }> = [];
+
+    for (const ca of (caOpenData as unknown as Array<{
+      id: string;
       employee_id: string;
-      surplus_shortage: number;
+      adjustment_date: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      amount: number;
+      settled_amount: number;
+      remark: string;
       employee?: { full_name: string; username: string } | null;
     }>) || []) {
-      const val = Number(sr.surplus_shortage || 0);
-      if (val === 0 && !adminMap.has(sr.employee_id)) continue;
-      const row = adminMap.get(sr.employee_id) || {
-        employee_id: sr.employee_id,
-        full_name: sr.employee?.full_name || 'Admin',
-        username: sr.employee?.username || '-',
-        tx_count: 0,
-        total_nominal: 0,
-        total_fee: 0,
-        surplus_shortage: 0,
-      };
-      row.surplus_shortage += val;
-      adminMap.set(sr.employee_id, row);
+      const rem = Math.max(0, Number(ca.amount || 0) - Number(ca.settled_amount || 0));
+      const signed = ca.adjustment_type === 'SURPLUS' ? rem : -rem;
+      if (signed === 0) continue;
+      openAdjList.push({
+        id: ca.id,
+        adjustment_date: ca.adjustment_date,
+        adjustment_type: ca.adjustment_type,
+        remaining: signed,
+        remark: ca.remark || '-',
+        employee_name: ca.employee?.full_name || 'Admin',
+      });
+      const row = adminMap.get(ca.employee_id);
+      if (row) {
+        row.surplus_shortage += signed;
+      }
     }
 
     const briSum = ((frData as unknown as Array<{ amount: number; fee_source?: { code: string } | null }>) || [])
@@ -197,6 +230,7 @@ export function AdminDashboardPage() {
       .reduce((s, r) => s + Number(r.amount || 0), 0);
 
     setBranchAdminRows(Array.from(adminMap.values()).sort((a, b2) => b2.total_fee - a.total_fee));
+    setBranchOpenAdjustments(openAdjList);
     setBranchFeeBriTotal(briSum);
     setBranchDetailLoading(false);
   };
@@ -864,6 +898,34 @@ export function AdminDashboardPage() {
                 </div>
               )}
             </div>
+
+            {branchOpenAdjustments.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-sm font-bold text-[#102A56]">
+                  Surplus / Minus Belum Selesai (Open)
+                </h4>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
+                  {branchOpenAdjustments.map((adj) => (
+                    <div key={adj.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900">{adj.remark}</div>
+                        <div className="text-slate-500">
+                          {adj.adjustment_date} • oleh {adj.employee_name}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-sm font-extrabold tabular-nums ${
+                          adj.remaining > 0 ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {adj.remaining > 0 ? '+' : ''}
+                        {formatIDR(adj.remaining)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-end">
               <button

@@ -185,6 +185,10 @@ const RELATIONS: Record<string, Record<string, RelDef>> = {
     product: { table: 'products', localCol: 'product_id', foreignCol: 'id', many: false },
     unit: { table: 'product_units', localCol: 'unit_id', foreignCol: 'id', many: false },
   },
+  cash_adjustments: {
+    branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
+    employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
+  },
 };
 
 function parseNestedSelects(selectStr: string): string[] {

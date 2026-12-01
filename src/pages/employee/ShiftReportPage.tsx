@@ -239,10 +239,11 @@ export function ShiftReportPage() {
           .eq('branch_id', profile.branch_id)
           .eq('record_date', todayIso),
         supabase
-          .from('shift_reports')
-          .select('id, surplus_shortage, employee:user_profiles(full_name)')
+          .from('cash_adjustments')
+          .select('id, adjustment_type, amount, settled_amount, remark, employee:user_profiles(full_name)')
           .eq('branch_id', profile.branch_id)
-          .eq('report_date', todayIso),
+          .eq('status', 'OPEN')
+          .order('created_at', { ascending: false }),
       ]);
       setRecon((reconData as ShiftReconciliation) || null);
       setShiftExpenses((expData as Expense[]) || []);
@@ -283,9 +284,24 @@ export function ShiftReportPage() {
       setTodaySurplusReports(
         ((todayReportData as unknown as Array<{
           id: string;
-          surplus_shortage: number;
+          adjustment_type: 'SURPLUS' | 'MINUS';
+          amount: number;
+          settled_amount: number;
+          remark: string;
           employee?: { full_name: string } | null;
-        }>) || []).filter((r) => Number(r.surplus_shortage || 0) !== 0)
+        }>) || [])
+          .map((ca) => {
+            const rem = Math.max(0, Number(ca.amount || 0) - Number(ca.settled_amount || 0));
+            const signed = ca.adjustment_type === 'SURPLUS' ? rem : -rem;
+            return {
+              id: ca.id,
+              surplus_shortage: signed,
+              employee: {
+                full_name: `${ca.employee?.full_name || 'Admin'}${ca.remark ? ` • ${ca.remark}` : ''}`,
+              },
+            };
+          })
+          .filter((r) => r.surplus_shortage !== 0)
       );
     } else {
       setRecon(null);
