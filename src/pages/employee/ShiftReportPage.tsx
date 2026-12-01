@@ -549,6 +549,13 @@ export function ShiftReportPage() {
   const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isOnline) return;
+    if (openTotal.totalBalance <= 0) {
+      setFeedback({
+        type: 'error',
+        msg: 'Total saldo awal tidak boleh Rp0. Silakan isi manual Saldo ATM, Cash, dan Aplikasi terlebih dahulu.',
+      });
+      return;
+    }
     setSubmitting(true);
     setFeedback(null);
     const { error } = await supabase.rpc('rpc_open_shift', {
@@ -687,9 +694,13 @@ export function ShiftReportPage() {
               </div>
               {gate.hasPendingHandover && <ShiftGateBanner gate={gate} />}
 
-              {prefillSource && (
+              {prefillSource ? (
                 <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
-                  Nominal saldo awal otomatis diisi dari <strong>{prefillSource}</strong>. Periksa kembali fisik uang & saldo sebelum membuka shift.
+                  Nominal saldo awal otomatis diisi dari <strong>{prefillSource}</strong>. Periksa kembali fisik uang &amp; saldo sebelum membuka shift.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  Awal bulan baru / belum ada saldo shift bulan ini: silakan isi manual <strong>Saldo ATM, Cash, dan Aplikasi</strong> sebelum membuka shift (tidak boleh Rp0).
                 </div>
               )}
 
@@ -739,7 +750,7 @@ export function ShiftReportPage() {
 
               <button
                 type="submit"
-                disabled={submitting || !isOnline || gate.hasPendingHandover}
+                disabled={submitting || !isOnline || gate.hasPendingHandover || openTotal.totalBalance <= 0}
                 className="w-full rounded-xl bg-blue-600 py-3.5 text-base font-bold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 {submitting ? 'Membuka Shift...' : 'Buka Shift & Simpan Saldo Awal'}
