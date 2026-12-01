@@ -532,11 +532,10 @@ export function ShiftReportPage() {
             tone: 'navy',
           },
           {
-            label: `Arus Kas Bersih BRILink (${recon.total_brilink_tx_count} trx)`,
-            value: `+${formatIDR(recon.net_brilink_cash_flow)}`,
-            tone: 'emerald',
+            label: `Fee admin Shift ini (${recon.total_brilink_tx_count} trx)`,
+            value: `${recon.net_brilink_cash_flow >= 0 ? '+' : ''}${formatIDR(recon.net_brilink_cash_flow)}`,
+            tone: recon.net_brilink_cash_flow >= 0 ? 'emerald' : 'red',
           },
-          { label: 'Fee admin Shift ini', value: `+${formatIDR(recon.total_brilink_net_fee)}`, tone: 'blue' },
           { label: 'Pengeluaran Operasional (Shift Ini)', value: `-${formatIDR(recon.total_expenses)}`, tone: 'red' },
           ...(feeBriAmount > 0
             ? [{ label: 'Fee BRI', value: `+${formatIDR(feeBriAmount)}`, tone: 'blue' as const }]
@@ -974,18 +973,10 @@ export function ShiftReportPage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-600">
-                        Arus Kas Bersih BRILink ({recon.total_brilink_tx_count} trx)
+                        Fee admin Shift ini ({recon.total_brilink_tx_count} trx)
                       </span>
-                      <span className={`font-semibold tabular-nums ${recon.net_brilink_cash_flow >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                      <span className={`font-bold tabular-nums ${recon.net_brilink_cash_flow >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
                         {recon.net_brilink_cash_flow >= 0 ? '+' : ''}{formatIDR(recon.net_brilink_cash_flow)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">
-                        Fee admin Shift ini
-                      </span>
-                      <span className="font-bold tabular-nums text-[#2563EB]">
-                        +{formatIDR(recon.total_brilink_net_fee)}
                       </span>
                     </div>
                     <div className="flex justify-between">
