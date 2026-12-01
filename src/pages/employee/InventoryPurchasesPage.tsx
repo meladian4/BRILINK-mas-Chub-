@@ -49,7 +49,12 @@ export function InventoryPurchasesPage() {
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey('pur'));
   const [submitting, setSubmitting] = useState(false);
   const [storeDrawerBalance, setStoreDrawerBalance] = useState(0);
+  const [activeTab, setActiveTab] = useState<'form' | 'history'>('form');
   const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistoryRow[]>([]);
+  const [purPage, setPurPage] = useState(0);
+  const [purPageSize, setPurPageSize] = useState<number>(25);
+  const [purTotalCount, setPurTotalCount] = useState(0);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [reverseTarget, setReverseTarget] = useState<PurchaseHistoryRow | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [reversing, setReversing] = useState(false);
@@ -57,7 +62,7 @@ export function InventoryPurchasesPage() {
 
   const loadProducts = useCallback(async () => {
     if (!profile?.branch_id) return;
-    const [{ data }, { data: drawerRow }, { data: purData }] = await Promise.all([
+    const [{ data }, { data: drawerRow }] = await Promise.all([
       supabase
         .from('products')
         .select(
@@ -71,12 +76,6 @@ export function InventoryPurchasesPage() {
         .select('balance')
         .eq('branch_id', profile.branch_id)
         .maybeSingle(),
-      supabase
-        .from('inventory_purchases')
-        .select('id, supplier_name, purchase_date, payment_source, total_amount, notes, status, reversal_reason, created_at, employee:user_profiles(full_name)')
-        .eq('branch_id', profile.branch_id)
-        .order('created_at', { ascending: false })
-        .limit(30),
     ]);
 
     const list = (data as ProductWithDetails[]) || [];
@@ -86,7 +85,24 @@ export function InventoryPurchasesPage() {
       setSelectedProductId(list[0].id);
       setUnitId(list[0].purchase_unit_id);
     }
+  }, [profile?.branch_id, selectedProductId]);
 
+  const loadHistory = useCallback(async () => {
+    if (!profile?.branch_id) return;
+    setLoadingHistory(true);
+    const from = purPage * purPageSize;
+    const to = from + purPageSize - 1;
+    const { data: purData, count } = await supabase
+      .from('inventory_purchases')
+      .select(
+        'id, supplier_name, purchase_date, payment_source, total_amount, notes, status, reversal_reason, created_at, employee:user_profiles(full_name)',
+        { count: 'exact' }
+      )
+      .eq('branch_id', profile.branch_id)
+      .order('created_at', { ascending: false })
+      .range(from, to);
+
+    setPurTotalCount(count ?? 0);
     const basePurchases = (purData as unknown as PurchaseHistoryRow[]) || [];
     const purIds = basePurchases.map((p) => p.id).filter(Boolean);
     if (purIds.length > 0) {
@@ -122,11 +138,18 @@ export function InventoryPurchasesPage() {
     } else {
       setPurchaseHistory([]);
     }
-  }, [profile?.branch_id, selectedProductId]);
+    setLoadingHistory(false);
+  }, [profile?.branch_id, purPage, purPageSize]);
 
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      loadHistory();
+    }
+  }, [activeTab, loadHistory]);
 
   const selectedProduct = products.find((p) => p.id === selectedProductId);
 
@@ -231,7 +254,7 @@ export function InventoryPurchasesPage() {
       });
       setReverseTarget(null);
       setReverseReason('');
-      await loadProducts();
+      await Promise.all([loadProducts(), loadHistory()]);
     }
     setReversing(false);
   };
@@ -271,6 +294,33 @@ export function InventoryPurchasesPage() {
           />
         )}
 
+        <div className="flex gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setActiveTab('form')}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+              activeTab === 'form' ? 'bg-[#102A56] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <PackagePlus className="h-4 w-4" />
+            Catat Kulakan
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('history');
+              setPurPage(0);
+            }}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
+              activeTab === 'history' ? 'bg-[#102A56] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <History className="h-4 w-4" />
+            Riwayat Kulakan
+          </button>
+        </div>
+
+        {activeTab === 'form' && (
         <form
           onSubmit={handleSubmit}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
@@ -425,13 +475,17 @@ export function InventoryPurchasesPage() {
             {submitting ? 'Menyimpan...' : 'Simpan Pembelian Stok'}
           </button>
         </form>
+        )}
 
         {/* Riwayat Kulakan Stok Cabang */}
+        {activeTab === 'history' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
-            <History className="h-4 w-4 text-indigo-600" /> Riwayat Kulakan Stok Cabang (30 Terakhir)
+            <History className="h-4 w-4 text-indigo-600" /> Riwayat Kulakan Stok Cabang
           </h3>
-          {purchaseHistory.length === 0 ? (
+          {loadingHistory ? (
+            <p className="text-xs text-slate-500">Memuat riwayat kulakan...</p>
+          ) : purchaseHistory.length === 0 ? (
             <p className="text-xs text-slate-500">Belum ada riwayat kulakan stok di cabang ini.</p>
           ) : (
             <div className="divide-y divide-slate-100 text-xs">
@@ -498,7 +552,49 @@ export function InventoryPurchasesPage() {
               })}
             </div>
           )}
+
+          {purTotalCount > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Tampilkan:</span>
+                <select
+                  value={purPageSize}
+                  onChange={(e) => {
+                    setPurPageSize(Number(e.target.value));
+                    setPurPage(0);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  {[25, 50, 100].map((sz) => (
+                    <option key={sz} value={sz}>{sz} / hal</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={purPage === 0 || loadingHistory}
+                  onClick={() => setPurPage((p) => Math.max(0, p - 1))}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Sebelumnya
+                </button>
+                <span className="text-xs text-slate-600">
+                  Hal {purPage + 1} / {Math.max(1, Math.ceil(purTotalCount / purPageSize))} ({purTotalCount} data)
+                </span>
+                <button
+                  type="button"
+                  disabled={(purPage + 1) * purPageSize >= purTotalCount || loadingHistory}
+                  onClick={() => setPurPage((p) => p + 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Berikutnya
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+        )}
       </div>
 
       {reverseTarget && (
