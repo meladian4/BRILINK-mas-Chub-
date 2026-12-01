@@ -34,9 +34,15 @@ export function InventoryManagementPage() {
   const [tab, setTab] = useState<'stock' | 'add' | 'adjust' | 'movements'>('stock');
   const [products, setProducts] = useState<ProductWithDetails[]>([]);
   const [stockSearch, setStockSearch] = useState('');
+  const [stockPage, setStockPage] = useState(0);
+  const [stockPageSize, setStockPageSize] = useState<number>(25);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deletingProducts, setDeletingProducts] = useState(false);
+  const [movPage, setMovPage] = useState(0);
+  const [movPageSize, setMovPageSize] = useState<number>(25);
+  const [movTotalCount, setMovTotalCount] = useState(0);
+  const [loadingMovements, setLoadingMovements] = useState(false);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [units, setUnits] = useState<ProductUnit[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
@@ -84,14 +90,19 @@ export function InventoryManagementPage() {
 
   const loadMovements = useCallback(async () => {
     if (!profile?.branch_id) return;
-    const { data } = await supabase
+    setLoadingMovements(true);
+    const from = movPage * movPageSize;
+    const to = from + movPageSize - 1;
+    const { data, count } = await supabase
       .from('inventory_movements')
-      .select('*, product:products(name), employee:user_profiles(full_name)')
+      .select('*, product:products(name), employee:user_profiles(full_name)', { count: 'exact' })
       .eq('branch_id', profile.branch_id)
       .order('created_at', { ascending: false })
-      .limit(40);
+      .range(from, to);
     setMovements((data as MovementRow[]) || []);
-  }, [profile?.branch_id]);
+    setMovTotalCount(count ?? 0);
+    setLoadingMovements(false);
+  }, [profile?.branch_id, movPage, movPageSize]);
 
   useEffect(() => {
     Promise.all([
@@ -279,6 +290,12 @@ export function InventoryManagementPage() {
           const zeroStockIds = filteredProducts
             .filter((p) => (p.inventory_balances?.[0]?.stock_base ?? 0) <= 0)
             .map((p) => p.id);
+          const totalStockPages = Math.max(1, Math.ceil(filteredProducts.length / stockPageSize));
+          const safeStockPage = Math.min(stockPage, totalStockPages - 1);
+          const pagedProducts = filteredProducts.slice(
+            safeStockPage * stockPageSize,
+            (safeStockPage + 1) * stockPageSize
+          );
 
           return (
           <div className="space-y-2.5">
@@ -290,7 +307,10 @@ export function InventoryManagementPage() {
                     <input
                       type="text"
                       value={stockSearch}
-                      onChange={(e) => setStockSearch(e.target.value)}
+                      onChange={(e) => {
+                        setStockSearch(e.target.value);
+                        setStockPage(0);
+                      }}
                       placeholder="Cari produk atau kategori..."
                       className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm"
                     />
@@ -358,7 +378,7 @@ export function InventoryManagementPage() {
                   : 'Tidak ada produk yang cocok dengan pencarian.'}
               </div>
             ) : (
-              filteredProducts.map((p) => {
+              pagedProducts.map((p) => {
                 const bal = p.inventory_balances?.[0];
                 const price = p.product_prices?.[0]?.selling_price;
                 const isLow = (bal?.stock_base ?? 0) <= p.min_stock_base && p.min_stock_base > 0;
@@ -449,6 +469,47 @@ export function InventoryManagementPage() {
                   </div>
                 );
               })
+            )}
+
+            {filteredProducts.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm shadow-sm">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <span>Tampilkan:</span>
+                  <select
+                    value={stockPageSize}
+                    onChange={(e) => {
+                      setStockPageSize(Number(e.target.value));
+                      setStockPage(0);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                  >
+                    {[25, 50, 100].map((sz) => (
+                      <option key={sz} value={sz}>{sz} / hal</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeStockPage === 0}
+                    onClick={() => setStockPage((p) => Math.max(0, p - 1))}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="text-xs text-slate-600">
+                    Hal {safeStockPage + 1} / {totalStockPages} ({filteredProducts.length} produk)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeStockPage + 1 >= totalStockPages}
+                    onClick={() => setStockPage((p) => p + 1)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              </div>
             )}
           </div>
           );
@@ -672,7 +733,16 @@ export function InventoryManagementPage() {
 
         {tab === 'movements' && (
           <div className="space-y-2.5">
-            {movements.map((m) => (
+            {loadingMovements ? (
+              <div className="rounded-2xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
+                Memuat riwayat pergerakan stok...
+              </div>
+            ) : movements.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
+                Belum ada riwayat pergerakan stok.
+              </div>
+            ) : (
+              movements.map((m) => (
               <div key={m.id} className="rounded-xl border border-slate-200 bg-white p-3.5 text-sm shadow-sm">
                 <div className="flex items-start justify-between">
                   <div>
@@ -696,7 +766,49 @@ export function InventoryManagementPage() {
                 </div>
                 {m.notes && <div className="mt-1 text-xs text-slate-500">{m.notes}</div>}
               </div>
-            ))}
+              ))
+            )}
+
+            {movTotalCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm shadow-sm">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <span>Tampilkan:</span>
+                  <select
+                    value={movPageSize}
+                    onChange={(e) => {
+                      setMovPageSize(Number(e.target.value));
+                      setMovPage(0);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                  >
+                    {[25, 50, 100].map((sz) => (
+                      <option key={sz} value={sz}>{sz} / hal</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={movPage === 0 || loadingMovements}
+                    onClick={() => setMovPage((p) => Math.max(0, p - 1))}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="text-xs text-slate-600">
+                    Hal {movPage + 1} / {Math.max(1, Math.ceil(movTotalCount / movPageSize))} ({movTotalCount} data)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={(movPage + 1) * movPageSize >= movTotalCount || loadingMovements}
+                    onClick={() => setMovPage((p) => p + 1)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
