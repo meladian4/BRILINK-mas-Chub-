@@ -1,0 +1,56 @@
+-- ============================================================================
+-- BRILINK MULTI-BRANCH MANAGEMENT SYSTEM
+-- Migration 0032: Deactivate / Archive Products (Single or Bulk) by Branch Admin
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.rpc_deactivate_products(
+  p_product_ids UUID[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user_id UUID;
+  v_role TEXT;
+  v_branch_id UUID;
+  v_count INTEGER := 0;
+BEGIN
+  SELECT r.v_user_id, r.v_role, r.v_branch_id
+    INTO v_user_id, v_role, v_branch_id
+  FROM public.require_active_user() r;
+
+  IF p_product_ids IS NULL OR COALESCE(array_length(p_product_ids, 1), 0) = 0 THEN
+    RAISE EXCEPTION 'Pilih minimal satu produk untuk dihapus.';
+  END IF;
+
+  IF v_role <> 'SUPER_ADMIN' AND (v_role <> 'EMPLOYEE' OR v_branch_id IS NULL) THEN
+    RAISE EXCEPTION 'Anda tidak memiliki akses untuk menghapus produk.';
+  END IF;
+
+  UPDATE public.products
+  SET is_active = FALSE,
+      updated_at = NOW()
+  WHERE id = ANY(p_product_ids)
+    AND is_active = TRUE
+    AND (v_role = 'SUPER_ADMIN' OR branch_id = v_branch_id);
+
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+
+  IF v_count = 0 THEN
+    RAISE EXCEPTION 'Produk tidak ditemukan atau sudah dinonaktifkan.';
+  END IF;
+
+  PERFORM public.internal_write_audit(
+    v_user_id,
+    v_branch_id,
+    'PRODUCT_DEACTIVATE',
+    'products',
+    p_product_ids[1],
+    jsonb_build_object('count', v_count, 'product_ids', p_product_ids)
+  );
+
+  RETURN jsonb_build_object('deactivated_count', v_count);
+END;
+$$;

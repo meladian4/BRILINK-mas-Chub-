@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Boxes, Plus, AlertTriangle, History, Tag } from 'lucide-react';
+import { Boxes, Plus, AlertTriangle, History, Tag, Trash2, Search, CheckSquare } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -33,6 +33,10 @@ export function InventoryManagementPage() {
 
   const [tab, setTab] = useState<'stock' | 'add' | 'adjust' | 'movements'>('stock');
   const [products, setProducts] = useState<ProductWithDetails[]>([]);
+  const [stockSearch, setStockSearch] = useState('');
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deletingProducts, setDeletingProducts] = useState(false);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [units, setUnits] = useState<ProductUnit[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
@@ -202,6 +206,32 @@ export function InventoryManagementPage() {
     setSubmitting(false);
   };
 
+  const handleDeactivateProducts = async (ids: string[], label: string) => {
+    if (!isOnline || ids.length === 0) return;
+    const confirmed = window.confirm(
+      `Hapus ${label} dari daftar produk aktif?\n\nProduk akan disembunyikan dari menu Jual, Kulakan, dan Stok, sementara riwayat transaksi lama tetap aman.`
+    );
+    if (!confirmed) return;
+
+    setDeletingProducts(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_deactivate_products', {
+      p_product_ids: ids,
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `${ids.length} produk berhasil dihapus dari daftar aktif.`,
+      });
+      setSelectedIds(new Set());
+      setBulkMode(false);
+      await loadProducts();
+    }
+    setDeletingProducts(false);
+  };
+
   return (
     <EmployeeLayout title="Manajemen Stok Cabang">
       <div className="space-y-4">
@@ -237,23 +267,132 @@ export function InventoryManagementPage() {
           />
         )}
 
-        {tab === 'stock' && (
+        {tab === 'stock' && (() => {
+          const q = stockSearch.trim().toLowerCase();
+          const filteredProducts = q
+            ? products.filter(
+                (p) =>
+                  p.name.toLowerCase().includes(q) ||
+                  (p.category?.name || '').toLowerCase().includes(q)
+              )
+            : products;
+          const zeroStockIds = filteredProducts
+            .filter((p) => (p.inventory_balances?.[0]?.stock_base ?? 0) <= 0)
+            .map((p) => p.id);
+
+          return (
           <div className="space-y-2.5">
-            {products.length === 0 ? (
+            {products.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={stockSearch}
+                      onChange={(e) => setStockSearch(e.target.value)}
+                      placeholder="Cari produk atau kategori..."
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkMode((prev) => !prev);
+                      setSelectedIds(new Set());
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      bulkMode
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" />
+                    {bulkMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+                  </button>
+                </div>
+
+                {bulkMode && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set(zeroStockIds))}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Pilih Stok 0 ({zeroStockIds.length})
+                      </button>
+                      {selectedIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedIds(new Set())}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Batal Pilih
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!isOnline || deletingProducts || selectedIds.size === 0}
+                      onClick={() =>
+                        handleDeactivateProducts(
+                          Array.from(selectedIds),
+                          `${selectedIds.size} produk terpilih`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {deletingProducts ? 'Menghapus...' : `Hapus Terpilih (${selectedIds.size})`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {filteredProducts.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
-                Belum ada produk di cabang ini. Ketuk tab "Tambah" untuk membuat produk baru.
+                {products.length === 0
+                  ? 'Belum ada produk di cabang ini. Ketuk tab "Tambah" untuk membuat produk baru.'
+                  : 'Tidak ada produk yang cocok dengan pencarian.'}
               </div>
             ) : (
-              products.map((p) => {
+              filteredProducts.map((p) => {
                 const bal = p.inventory_balances?.[0];
                 const price = p.product_prices?.[0]?.selling_price;
                 const isLow = (bal?.stock_base ?? 0) <= p.min_stock_base && p.min_stock_base > 0;
+                const isChecked = selectedIds.has(p.id);
                 return (
-                  <div key={p.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div
+                    key={p.id}
+                    onClick={() => {
+                      if (!bulkMode) return;
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(p.id)) next.delete(p.id);
+                        else next.add(p.id);
+                        return next;
+                      });
+                    }}
+                    className={`rounded-xl border bg-white p-4 shadow-sm ${
+                      bulkMode ? 'cursor-pointer' : ''
+                    } ${isChecked ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-200'}`}
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-bold text-slate-900">{p.name}</div>
-                        <div className="text-xs text-slate-500">{p.category?.name}</div>
+                      <div className="flex items-start gap-2.5">
+                        {bulkMode && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="mt-1 h-4 w-4 accent-red-600"
+                          />
+                        )}
+                        <div>
+                          <div className="text-sm font-bold text-slate-900">{p.name}</div>
+                          <div className="text-xs text-slate-500">{p.category?.name}</div>
+                        </div>
                       </div>
                       {isLow && (
                         <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
@@ -281,25 +420,36 @@ export function InventoryManagementPage() {
                         </div>
                       </div>
                     </div>
-                    <div className="mt-2.5 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPriceTarget(p);
-                          setEditPrice(price ?? 0);
-                          setEditPriceReason('');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#2563EB]/25 bg-[#2563EB]/10 px-3 py-1.5 text-xs font-bold text-[#2563EB] hover:bg-[#2563EB]/20"
-                      >
-                        <Tag className="h-3.5 w-3.5" /> {price ? 'Ubah Harga' : 'Atur Harga'}
-                      </button>
-                    </div>
+                    {!bulkMode && (
+                      <div className="mt-2.5 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPriceTarget(p);
+                            setEditPrice(price ?? 0);
+                            setEditPriceReason('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#2563EB]/25 bg-[#2563EB]/10 px-3 py-1.5 text-xs font-bold text-[#2563EB] hover:bg-[#2563EB]/20"
+                        >
+                          <Tag className="h-3.5 w-3.5" /> {price ? 'Ubah Harga' : 'Atur Harga'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isOnline || deletingProducts}
+                          onClick={() => handleDeactivateProducts([p.id], `produk "${p.name}"`)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })
             )}
           </div>
-        )}
+          );
+        })()}
 
         {tab === 'add' && (
           <form
