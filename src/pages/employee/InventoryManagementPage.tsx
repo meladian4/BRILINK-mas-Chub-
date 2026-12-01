@@ -367,7 +367,7 @@ export function InventoryManagementPage() {
                   <div
                     key={p.id}
                     onClick={() => {
-                      if (!bulkMode) return;
+                      if (!bulkMode || (bal?.stock_base ?? 0) > 0) return;
                       setSelectedIds((prev) => {
                         const next = new Set(prev);
                         if (next.has(p.id)) next.delete(p.id);
@@ -376,7 +376,7 @@ export function InventoryManagementPage() {
                       });
                     }}
                     className={`rounded-xl border bg-white p-4 shadow-sm ${
-                      bulkMode ? 'cursor-pointer' : ''
+                      bulkMode && (bal?.stock_base ?? 0) <= 0 ? 'cursor-pointer' : ''
                     } ${isChecked ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-200'}`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -385,8 +385,10 @@ export function InventoryManagementPage() {
                           <input
                             type="checkbox"
                             checked={isChecked}
+                            disabled={(bal?.stock_base ?? 0) > 0}
                             onChange={() => {}}
-                            className="mt-1 h-4 w-4 accent-red-600"
+                            title={(bal?.stock_base ?? 0) > 0 ? 'Stok harus 0 untuk dihapus' : undefined}
+                            className="mt-1 h-4 w-4 accent-red-600 disabled:opacity-40"
                           />
                         )}
                         <div>
@@ -435,9 +437,10 @@ export function InventoryManagementPage() {
                         </button>
                         <button
                           type="button"
-                          disabled={!isOnline || deletingProducts}
+                          disabled={!isOnline || deletingProducts || (bal?.stock_base ?? 0) > 0}
+                          title={(bal?.stock_base ?? 0) > 0 ? 'Kosongkan stok ke 0 terlebih dahulu untuk menghapus' : undefined}
                           onClick={() => handleDeactivateProducts([p.id], `produk "${p.name}"`)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-40"
                         >
                           <Trash2 className="h-3.5 w-3.5" /> Hapus
                         </button>

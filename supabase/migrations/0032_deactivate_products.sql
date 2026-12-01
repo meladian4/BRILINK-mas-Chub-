@@ -16,6 +16,7 @@ DECLARE
   v_role TEXT;
   v_branch_id UUID;
   v_count INTEGER := 0;
+  v_non_zero RECORD;
 BEGIN
   SELECT r.v_user_id, r.v_role, r.v_branch_id
     INTO v_user_id, v_role, v_branch_id
@@ -27,6 +28,20 @@ BEGIN
 
   IF v_role <> 'SUPER_ADMIN' AND (v_role <> 'EMPLOYEE' OR v_branch_id IS NULL) THEN
     RAISE EXCEPTION 'Anda tidak memiliki akses untuk menghapus produk.';
+  END IF;
+
+  SELECT p.name, ib.stock_base INTO v_non_zero
+  FROM public.products p
+  JOIN public.inventory_balances ib ON ib.product_id = p.id
+  WHERE p.id = ANY(p_product_ids)
+    AND p.is_active = TRUE
+    AND (v_role = 'SUPER_ADMIN' OR p.branch_id = v_branch_id)
+    AND ib.stock_base > 0
+  LIMIT 1;
+
+  IF FOUND THEN
+    RAISE EXCEPTION 'Produk "%" masih memiliki sisa stok (%). Kembalikan kulakan atau kosongkan stok ke 0 terlebih dahulu sebelum menghapus.',
+      v_non_zero.name, v_non_zero.stock_base;
   END IF;
 
   UPDATE public.products
