@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Boxes, Plus, AlertTriangle, History, Tag, Trash2, Search, CheckSquare } from 'lucide-react';
+import { Boxes, Plus, AlertTriangle, History, Tag, Trash2, Search, CheckSquare, X } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -67,6 +67,7 @@ export function InventoryManagementPage() {
   const [editPriceReason, setEditPriceReason] = useState('');
 
   // Adjustment form
+  const [adjSearch, setAdjSearch] = useState('');
   const [adjProductId, setAdjProductId] = useState('');
   const [adjType, setAdjType] = useState<'DAMAGE' | 'LOSS' | 'ADJUSTMENT'>('DAMAGE');
   const [adjQty, setAdjQty] = useState(1);
@@ -667,7 +668,12 @@ export function InventoryManagementPage() {
           </form>
         )}
 
-        {tab === 'adjust' && (
+        {tab === 'adjust' && (() => {
+          const aq = adjSearch.trim().toLowerCase();
+          const filteredAdjProducts = aq
+            ? products.filter((p) => p.name.toLowerCase().includes(aq))
+            : products;
+          return (
           <form
             onSubmit={handleAdjust}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
@@ -675,17 +681,53 @@ export function InventoryManagementPage() {
             <h3 className="text-base font-bold text-slate-900">Catat Rusak / Hilang / Penyesuaian Stok</h3>
             <div className="space-y-1">
               <label className="block text-sm font-medium text-slate-700">Produk</label>
-              <select
-                value={adjProductId}
-                onChange={(e) => setAdjProductId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (Stok: {p.inventory_balances?.[0]?.stock_base ?? 0} {p.base_unit?.name})
-                  </option>
-                ))}
-              </select>
+              <div className="overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500">
+                <div className="relative border-b border-slate-200 bg-slate-50/70">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={adjSearch}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAdjSearch(val);
+                      const q = val.trim().toLowerCase();
+                      const matches = q
+                        ? products.filter((p) => p.name.toLowerCase().includes(q))
+                        : products;
+                      if (matches.length > 0 && !matches.some((p) => p.id === adjProductId)) {
+                        setAdjProductId(matches[0].id);
+                      }
+                    }}
+                    placeholder="Cari nama produk..."
+                    className="w-full bg-transparent py-2 pl-9 pr-8 text-sm focus:outline-none"
+                  />
+                  {adjSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setAdjSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      aria-label="Hapus pencarian"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={adjProductId}
+                  onChange={(e) => setAdjProductId(e.target.value)}
+                  className="w-full bg-white px-3 py-2.5 text-sm font-medium focus:outline-none"
+                >
+                  {products.length === 0 && <option value="">Belum ada produk</option>}
+                  {products.length > 0 && filteredAdjProducts.length === 0 && (
+                    <option value="">Tidak ada produk cocok dengan &quot;{adjSearch}&quot;</option>
+                  )}
+                  {filteredAdjProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (Stok: {p.inventory_balances?.[0]?.stock_base ?? 0} {p.base_unit?.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -729,7 +771,8 @@ export function InventoryManagementPage() {
               {submitting ? 'Menyimpan...' : 'Simpan Pergerakan Stok'}
             </button>
           </form>
-        )}
+          );
+        })()}
 
         {tab === 'movements' && (
           <div className="space-y-2.5">
