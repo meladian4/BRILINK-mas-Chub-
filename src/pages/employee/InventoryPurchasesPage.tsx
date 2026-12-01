@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus, Wallet } from 'lucide-react';
+import { PackagePlus, Wallet, History, RotateCcw } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -8,9 +8,29 @@ import { useShiftGate } from '../../hooks/useShiftGate';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOnline } from '../../contexts/OnlineContext';
-import { formatIDR, jakartaTodayISO, createIdempotencyKey } from '../../lib/format';
+import { formatIDR, formatDateTimeID, jakartaTodayISO, createIdempotencyKey } from '../../lib/format';
 import { calculateWeightedAverageCost } from '../../lib/finance';
 import type { ProductWithDetails } from '../../types/database';
+
+interface PurchaseHistoryRow {
+  id: string;
+  supplier_name: string;
+  purchase_date: string;
+  payment_source: 'CASH' | 'NON_CASH';
+  total_amount: number;
+  notes: string;
+  status?: 'SUCCESS' | 'REVERSED';
+  reversal_reason?: string | null;
+  created_at: string;
+  employee?: { full_name: string } | null;
+  items?: Array<{
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+    product?: { name: string } | null;
+    unit?: { name: string } | null;
+  }>;
+}
 
 export function InventoryPurchasesPage() {
   const { profile } = useAuth();
@@ -29,11 +49,15 @@ export function InventoryPurchasesPage() {
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey('pur'));
   const [submitting, setSubmitting] = useState(false);
   const [storeDrawerBalance, setStoreDrawerBalance] = useState(0);
+  const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistoryRow[]>([]);
+  const [reverseTarget, setReverseTarget] = useState<PurchaseHistoryRow | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [reversing, setReversing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const loadProducts = useCallback(async () => {
     if (!profile?.branch_id) return;
-    const [{ data }, { data: drawerRow }] = await Promise.all([
+    const [{ data }, { data: drawerRow }, { data: purData }] = await Promise.all([
       supabase
         .from('products')
         .select(
@@ -47,6 +71,12 @@ export function InventoryPurchasesPage() {
         .select('balance')
         .eq('branch_id', profile.branch_id)
         .maybeSingle(),
+      supabase
+        .from('inventory_purchases')
+        .select('id, supplier_name, purchase_date, payment_source, total_amount, notes, status, reversal_reason, created_at, employee:user_profiles(full_name)')
+        .eq('branch_id', profile.branch_id)
+        .order('created_at', { ascending: false })
+        .limit(30),
     ]);
 
     const list = (data as ProductWithDetails[]) || [];
@@ -55,6 +85,42 @@ export function InventoryPurchasesPage() {
     if (list.length > 0 && !selectedProductId) {
       setSelectedProductId(list[0].id);
       setUnitId(list[0].purchase_unit_id);
+    }
+
+    const basePurchases = (purData as unknown as PurchaseHistoryRow[]) || [];
+    const purIds = basePurchases.map((p) => p.id).filter(Boolean);
+    if (purIds.length > 0) {
+      const { data: itemRows } = await supabase
+        .from('inventory_purchase_items')
+        .select('purchase_id, quantity, unit_price, subtotal, product:products(name), unit:product_units(name)')
+        .in('purchase_id', purIds);
+      const itemsByPur = new Map<string, PurchaseHistoryRow['items']>();
+      for (const row of (itemRows as unknown as Array<{
+        purchase_id: string;
+        quantity: number;
+        unit_price: number;
+        subtotal: number;
+        product?: { name: string } | null;
+        unit?: { name: string } | null;
+      }>) || []) {
+        const arr = itemsByPur.get(row.purchase_id) || [];
+        arr.push({
+          quantity: row.quantity,
+          unit_price: row.unit_price,
+          subtotal: row.subtotal,
+          product: row.product ?? null,
+          unit: row.unit ?? null,
+        });
+        itemsByPur.set(row.purchase_id, arr);
+      }
+      setPurchaseHistory(
+        basePurchases.map((p) => ({
+          ...p,
+          items: itemsByPur.get(p.id) || [],
+        }))
+      );
+    } else {
+      setPurchaseHistory([]);
     }
   }, [profile?.branch_id, selectedProductId]);
 
@@ -143,6 +209,31 @@ export function InventoryPurchasesPage() {
       await loadProducts();
     }
     setSubmitting(false);
+  };
+
+  const handleReversePurchase = async () => {
+    if (!reverseTarget || !isOnline || !reverseReason.trim()) return;
+    setReversing(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_reverse_inventory_purchase', {
+      p_purchase_id: reverseTarget.id,
+      p_reason: reverseReason.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg:
+          reverseTarget.payment_source === 'CASH'
+            ? `Kulakan stok sebesar ${formatIDR(reverseTarget.total_amount)} berhasil dikembalikan ke Laci Modal Toko & stok barang dikurangi kembali.`
+            : `Kulakan stok sebesar ${formatIDR(reverseTarget.total_amount)} berhasil dibatalkan & stok barang dikurangi kembali.`,
+      });
+      setReverseTarget(null);
+      setReverseReason('');
+      await loadProducts();
+    }
+    setReversing(false);
   };
 
   return (
@@ -334,7 +425,143 @@ export function InventoryPurchasesPage() {
             {submitting ? 'Menyimpan...' : 'Simpan Pembelian Stok'}
           </button>
         </form>
+
+        {/* Riwayat Kulakan Stok Cabang */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+            <History className="h-4 w-4 text-indigo-600" /> Riwayat Kulakan Stok Cabang (30 Terakhir)
+          </h3>
+          {purchaseHistory.length === 0 ? (
+            <p className="text-xs text-slate-500">Belum ada riwayat kulakan stok di cabang ini.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {purchaseHistory.map((p) => {
+                const isReversed = p.status === 'REVERSED';
+                const itemSummary =
+                  p.items && p.items.length > 0
+                    ? p.items
+                        .map((it) => `${it.product?.name || 'Produk'} ×${it.quantity} ${it.unit?.name || ''}`.trim())
+                        .join(', ')
+                    : 'Kulakan Stok';
+                return (
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            p.payment_source === 'CASH'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {p.payment_source === 'CASH' ? 'Laci Toko' : 'Non-Laci'}
+                        </span>
+                        <span className={`font-bold ${isReversed ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                          {itemSummary}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-slate-500">
+                        {formatDateTimeID(p.created_at)} • oleh {p.employee?.full_name || '-'}
+                        {p.supplier_name ? ` • ${p.supplier_name}` : ''}
+                        {p.notes ? ` • ${p.notes}` : ''}
+                      </div>
+                      {isReversed && p.reversal_reason && (
+                        <div className="mt-0.5 text-[11px] font-medium text-amber-700">
+                          Dikembalikan: {p.reversal_reason}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 text-right tabular-nums">
+                      <div className={`font-bold ${isReversed ? 'line-through text-slate-400' : 'text-red-600'}`}>
+                        {formatIDR(p.total_amount)}
+                      </div>
+                      {isReversed ? (
+                        <span className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-500">
+                          Dikembalikan
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          onClick={() => {
+                            setReverseTarget(p);
+                            setReverseReason('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Kembalikan
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
+
+      {reverseTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">Kembalikan Kulakan Stok</h3>
+            <p className="text-xs text-slate-600">
+              {reverseTarget.payment_source === 'CASH' ? (
+                <>
+                  Saldo Laci Modal Toko akan ditambah kembali sebesar{' '}
+                  <strong className="text-emerald-700">+{formatIDR(reverseTarget.total_amount)}</strong> dan stok barang
+                  dari kulakan ini akan dikurangi kembali.
+                </>
+              ) : (
+                <>
+                  Kulakan Non-Laci sebesar <strong>{formatIDR(reverseTarget.total_amount)}</strong> akan dibatalkan dan
+                  stok barang dari kulakan ini akan dikurangi kembali.
+                </>
+              )}
+            </p>
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              <div className="font-semibold text-slate-800">
+                {reverseTarget.items && reverseTarget.items.length > 0
+                  ? reverseTarget.items
+                      .map((it) => `${it.product?.name || 'Produk'} ×${it.quantity} ${it.unit?.name || ''}`.trim())
+                      .join(', ')
+                  : 'Kulakan Stok'}
+              </div>
+              <div className="mt-0.5">
+                {formatDateTimeID(reverseTarget.created_at)} • oleh {reverseTarget.employee?.full_name || '-'}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-sm font-medium text-slate-700">Alasan Pengembalian *</label>
+              <input
+                type="text"
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="Contoh: Salah input nominal / jumlah beli"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReverseTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={reversing || !isOnline || !reverseReason.trim()}
+                onClick={handleReversePurchase}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {reversing ? 'Memproses...' : 'Kembalikan & Kurangi Stok'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </EmployeeLayout>
   );
 }

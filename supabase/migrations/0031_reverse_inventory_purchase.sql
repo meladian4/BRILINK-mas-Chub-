@@ -133,6 +133,7 @@ AS $$
 DECLARE
   v_user_id UUID;
   v_role TEXT;
+  v_branch_id UUID;
   v_pur RECORD;
   v_item RECORD;
   v_prod_name TEXT;
@@ -144,11 +145,9 @@ DECLARE
   v_new_drawer_bal BIGINT;
   v_clean_reason TEXT;
 BEGIN
-  SELECT r.v_user_id, r.v_role INTO v_user_id, v_role FROM public.require_active_user() r;
-
-  IF v_role <> 'SUPER_ADMIN' THEN
-    RAISE EXCEPTION 'Hanya Super Admin yang dapat membatalkan/mengembalikan kulakan stok.';
-  END IF;
+  SELECT r.v_user_id, r.v_role, r.v_branch_id
+    INTO v_user_id, v_role, v_branch_id
+  FROM public.require_active_user() r;
 
   v_clean_reason := COALESCE(NULLIF(trim(p_reason), ''), 'Koreksi / salah input kulakan');
 
@@ -159,6 +158,10 @@ BEGIN
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Data kulakan stok tidak ditemukan.';
+  END IF;
+
+  IF v_role <> 'SUPER_ADMIN' AND (v_role <> 'EMPLOYEE' OR v_pur.branch_id IS DISTINCT FROM v_branch_id) THEN
+    RAISE EXCEPTION 'Anda tidak memiliki akses untuk membatalkan kulakan stok cabang ini.';
   END IF;
 
   IF v_pur.status = 'REVERSED' THEN
