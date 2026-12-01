@@ -26,6 +26,7 @@ interface CartItem {
 
 interface SaleRow {
   id: string;
+  employee_id?: string;
   total_amount: number;
   total_gross_profit: number;
   sold_at: string;
@@ -43,6 +44,7 @@ interface SaleRow {
 
 interface DigitalSaleRow {
   id: string;
+  employee_id?: string;
   product_name: string;
   cost_price: number;
   selling_price: number;
@@ -76,6 +78,7 @@ export function ProductSalesPage() {
   const [todaySales, setTodaySales] = useState<SaleRow[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilterState>(() => createInitialDateFilter());
   const [periodCashPurchases, setPeriodCashPurchases] = useState(0);
+  const [myPeriodCashPurchases, setMyPeriodCashPurchases] = useState(0);
   const [openShiftInfo, setOpenShiftInfo] = useState<{
     id: string;
     shift_type: string;
@@ -135,7 +138,7 @@ export function ProductSalesPage() {
       supabase
         .from('sales')
         .select(
-          'id, total_amount, total_gross_profit, sold_at, notes, status, reversal_reason, reversed_at, employee:user_profiles(full_name)'
+          'id, employee_id, total_amount, total_gross_profit, sold_at, notes, status, reversal_reason, reversed_at, employee:user_profiles(full_name)'
         )
         .eq('branch_id', profile.branch_id)
         .gte('sale_date', startDate)
@@ -143,7 +146,7 @@ export function ProductSalesPage() {
         .order('sold_at', { ascending: false }),
       supabase
         .from('inventory_purchases')
-        .select('total_amount')
+        .select('employee_id, total_amount')
         .eq('branch_id', profile.branch_id)
         .eq('payment_source', 'CASH')
         .gte('purchase_date', startDate)
@@ -163,7 +166,7 @@ export function ProductSalesPage() {
         .maybeSingle(),
       supabase
         .from('digital_sales')
-        .select('id, product_name, cost_price, selling_price, gross_profit, notes, status, reversal_reason, sold_at, edited_at, edit_reason, edit_history, employee:user_profiles(full_name)')
+        .select('id, employee_id, product_name, cost_price, selling_price, gross_profit, notes, status, reversal_reason, sold_at, edited_at, edit_reason, edit_history, employee:user_profiles(full_name)')
         .eq('branch_id', profile.branch_id)
         .gte('sale_date', startDate)
         .lte('sale_date', endDate)
@@ -204,11 +207,13 @@ export function ProductSalesPage() {
     setDigitalSales((digSales as unknown as DigitalSaleRow[]) || []);
     setStoreDrawerBalance(Number(drawerRow?.balance ?? 0));
     setDigitalWalletBalance(Number(drawerRow?.digital_wallet_balance ?? 0));
-    const cashSum = ((purchases as Array<{ total_amount: number }>) || []).reduce(
-      (sum, p) => sum + Number(p.total_amount || 0),
-      0
-    );
+    const purchaseList = (purchases as Array<{ employee_id?: string; total_amount: number }>) || [];
+    const cashSum = purchaseList.reduce((sum, p) => sum + Number(p.total_amount || 0), 0);
+    const myCashSum = purchaseList
+      .filter((p) => !profile.id || p.employee_id === profile.id)
+      .reduce((sum, p) => sum + Number(p.total_amount || 0), 0);
     setPeriodCashPurchases(cashSum);
+    setMyPeriodCashPurchases(myCashSum);
     if (openShiftRow?.id) {
       setOpenShiftInfo(openShiftRow as unknown as {
         id: string;
@@ -456,8 +461,17 @@ export function ProductSalesPage() {
     if (!profile?.branch_id) return;
     setExportingPdf(true);
 
+    const myActiveSales = activeSales.filter((s) => !profile.id || s.employee_id === profile.id);
+    const myActiveDigitalSales = activeDigitalSales.filter((d) => !profile.id || d.employee_id === profile.id);
+    const myTotalSales =
+      myActiveSales.reduce((s, r) => s + Number(r.total_amount || 0), 0) +
+      myActiveDigitalSales.reduce((s, d) => s + Number(d.selling_price || 0), 0);
+    const myGrossProfit =
+      myActiveSales.reduce((s, r) => s + Number(r.total_gross_profit || 0), 0) +
+      myActiveDigitalSales.reduce((s, d) => s + Number(d.gross_profit || 0), 0);
+
     const saleRows: [string, string, string, string, string][] = [
-      ...activeSales.map((s) => {
+      ...myActiveSales.map((s) => {
         const itemText =
           s.items && s.items.length > 0
             ? s.items.map((it) => `${it.product?.name || 'Produk'} x${it.quantity}`).join(', ')
@@ -470,7 +484,7 @@ export function ProductSalesPage() {
           formatIDR(s.total_gross_profit),
         ] as [string, string, string, string, string];
       }),
-      ...activeDigitalSales.map(
+      ...myActiveDigitalSales.map(
         (d) =>
           [
             formatDateTimeID(d.sold_at),
@@ -485,12 +499,12 @@ export function ProductSalesPage() {
     exportProductSalesShiftPDF({
       branchName: profile.branch?.name || 'Outlet BRILink',
       shiftLabel: rangeInfo.label,
-      employeeName: openShiftInfo?.employee?.full_name || profile.full_name || 'Admin',
+      employeeName: profile.full_name || 'Admin',
       openedAt: openShiftInfo ? formatDateTimeID(openShiftInfo.opened_at) : rangeInfo.startDate,
       printedAt: formatDateTimeID(new Date().toISOString()),
-      totalSales: formatIDR(periodTotalSales),
-      totalGrossProfit: formatIDR(periodGrossProfit),
-      totalCashPurchases: formatIDR(periodCashPurchases),
+      totalSales: formatIDR(myTotalSales),
+      totalGrossProfit: formatIDR(myGrossProfit),
+      totalCashPurchases: formatIDR(myPeriodCashPurchases),
       saleRows,
       filename: `laporan-penjualan-produk-${rangeInfo.startDate}-sd-${rangeInfo.endDate}`,
     });
