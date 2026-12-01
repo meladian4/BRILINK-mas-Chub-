@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { StatusBadge } from '../../components/StatusBadge';
 import { supabase } from '../../lib/supabase';
 import { formatIDR, formatDateTimeID } from '../../lib/format';
-import type { Branch, Shift, ShiftHandover } from '../../types/database';
+import type { Branch, Shift, ShiftBalance, ShiftHandover } from '../../types/database';
 
 export function AdminShiftsPage() {
   const [tab, setTab] = useState<'shifts' | 'handovers'>('shifts');
@@ -15,6 +16,7 @@ export function AdminShiftsPage() {
   const [pageSize, setPageSize] = useState<number>(25);
   const [shiftsTotal, setShiftsTotal] = useState(0);
   const [handoversTotal, setHandoversTotal] = useState(0);
+  const [detailShift, setDetailShift] = useState<Shift | null>(null);
 
   useEffect(() => {
     supabase.from('branches').select('*').order('code').then(({ data }) => {
@@ -121,7 +123,11 @@ export function AdminShiftsPage() {
                     const rep = s.shift_reports?.[0];
                     const chk = s.operational_checks?.[0];
                     return (
-                      <tr key={s.id} className="hover:bg-slate-50">
+                      <tr
+                        key={s.id}
+                        onClick={() => setDetailShift(s)}
+                        className="cursor-pointer transition hover:bg-slate-50"
+                      >
                         <td className="px-4 py-3">
                           <div className="font-bold text-slate-900">{s.branch?.name}</div>
                           <div className="text-slate-500">{s.shift_date}</div>
@@ -247,6 +253,145 @@ export function AdminShiftsPage() {
           );
         })()}
       </div>
+
+      {detailShift && (() => {
+        const balances = (detailShift.shift_balances as ShiftBalance[] | undefined) || [];
+        const opening = balances.find((b) => b.snapshot_type === 'OPENING');
+        const closing = balances.find((b) => b.snapshot_type === 'CLOSING');
+        const rep = detailShift.shift_reports?.[0];
+        const chk = detailShift.operational_checks?.[0];
+
+        const renderBalanceBox = (title: string, bal: ShiftBalance | undefined, emptyText: string) => {
+          if (!bal) {
+            return (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-500">
+                <div className="mb-1 font-bold text-slate-800">{title}</div>
+                {emptyText}
+              </div>
+            );
+          }
+          const apps = Array.isArray(bal.app_balances) ? bal.app_balances : [];
+          return (
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <div className="mb-1.5 font-bold text-[#102A56]">{title}</div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">ATM / Rekening</span>
+                <span className="font-semibold tabular-nums text-slate-900">{formatIDR(bal.atm_puput)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Cash / Tunai</span>
+                <span className="font-semibold tabular-nums text-slate-900">{formatIDR(bal.cash)}</span>
+              </div>
+              {apps.length > 0 ? (
+                apps.map((a, i) => (
+                  <div key={`${a.name}-${i}`} className="flex justify-between">
+                    <span className="text-slate-600">{a.name}</span>
+                    <span className="font-semibold tabular-nums text-slate-900">{formatIDR(a.amount)}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Aplikasi</span>
+                  <span className="font-semibold tabular-nums text-slate-900">{formatIDR(bal.amanah_bklpk)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-slate-200 pt-1.5 font-extrabold text-[#102A56]">
+                <span>Total</span>
+                <span className="tabular-nums">{formatIDR(bal.total_balance)}</span>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-extrabold text-[#102A56]">
+                      Detail Shift — {detailShift.branch?.name}
+                    </h3>
+                    <StatusBadge status={detailShift.status} />
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Admin: <strong>{detailShift.employee?.full_name}</strong> • Dibuka:{' '}
+                    {formatDateTimeID(detailShift.opened_at)}
+                    {detailShift.closed_at ? ` • Ditutup: ${formatDateTimeID(detailShift.closed_at)}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailShift(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label="Tutup"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {renderBalanceBox('Modal Awal (OPENING)', opening, 'Belum ada data modal awal.')}
+                {renderBalanceBox('Modal Akhir (CLOSING)', closing, 'Shift masih aktif / belum ditutup.')}
+              </div>
+
+              {rep && (
+                <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                  <div className="font-bold text-[#102A56]">Rekonsiliasi Tutup Shift</div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Transaksi BRILink ({rep.total_brilink_tx_count} trx)</span>
+                    <span className="font-semibold tabular-nums text-emerald-700">
+                      +{formatIDR(rep.total_brilink_net_fee)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Saldo Seharusnya (Expected)</span>
+                    <span className="font-bold tabular-nums text-slate-900">
+                      {formatIDR(rep.expected_closing_balance)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Selisih Saldo</span>
+                    <span
+                      className={`font-extrabold tabular-nums ${
+                        rep.discrepancy_amount !== 0 ? 'text-red-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {rep.discrepancy_amount > 0 ? '+' : ''}
+                      {formatIDR(rep.discrepancy_amount)}
+                    </span>
+                  </div>
+                  {rep.discrepancy_reason && (
+                    <div className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700">
+                      Alasan selisih: {rep.discrepancy_reason}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {chk && (
+                <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                  <div className="font-bold text-[#102A56]">Pemeriksaan Operasional</div>
+                  <div>EDC: <strong>{chk.edc_status}</strong>{chk.edc_notes ? ` (${chk.edc_notes})` : ''}</div>
+                  <div>CCTV: <strong>{chk.cctv_status}</strong>{chk.cctv_notes ? ` (${chk.cctv_notes})` : ''}</div>
+                  <div>Aplikasi Lain: <strong>{chk.flip_status}</strong>{chk.flip_notes ? ` (${chk.flip_notes})` : ''}</div>
+                  <div>Lingkungan: <strong>{chk.environment_status}</strong>{chk.environment_notes ? ` (${chk.environment_notes})` : ''}</div>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDetailShift(null)}
+                  className="rounded-xl bg-[#102A56] px-4 py-2 text-xs font-bold text-white hover:bg-[#193B75]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </AdminLayout>
   );
 }
