@@ -383,7 +383,7 @@ export function ShiftReportPage() {
       summaryText: `TOTAL BERHASIL: ${successList.length} trx   •   Total Nominal: ${formatIDR(totalNominal)}   •   Total Fee Bersih: ${formatIDR(totalNetFee)}`,
       orientation: 'portrait',
       compact: true,
-      filename: `laporan-transaksi-brilink-${ym}-${openShift.shift_type.toLowerCase()}`,
+      filename: `laporan-transaksi-brilink-${ym}`,
       headers: ['Waktu', 'Layanan', 'No. Ref', 'Nominal', 'Admin', 'Pot. Bank', 'Fee Bersih', 'Status'],
       rows,
     });
@@ -542,7 +542,7 @@ export function ShiftReportPage() {
       operationalChecks,
       monthlyFeeAccounts,
       monthlyFeeSummaryRows,
-      filename: `laporan-tutup-shift-${ym}-${openShift.shift_type.toLowerCase()}`,
+      filename: `laporan-tutup-shift-${ym}`,
     });
   };
 

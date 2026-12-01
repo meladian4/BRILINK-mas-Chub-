@@ -125,7 +125,7 @@ function renderAuditSummary(log: AuditLog) {
   if (log.action === 'SHIFT_OPENED') {
     return (
       <div className="text-[11px] text-slate-700">
-        Shift {String(d.shift_type || '-')} • ATM {adminName}: <strong>{formatIDR(Number(d.atm_puput || 0))}</strong> • Cash:{' '}
+        Buka Shift • ATM {adminName}: <strong>{formatIDR(Number(d.atm_puput || 0))}</strong> • Cash:{' '}
         <strong>{formatIDR(Number(d.cash || 0))}</strong> • Aplikasi: <strong>{formatIDR(Number(d.amanah_bklpk || 0))}</strong>
       </div>
     );
