@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Receipt, PlusCircle } from 'lucide-react';
+import { Receipt, PlusCircle, Trash2 } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -32,6 +32,9 @@ export function ExpensesPage() {
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey('exp'));
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [selectedMonth, setSelectedMonth] = useState(jakartaCurrentMonth());
 
@@ -99,6 +102,28 @@ export function ExpensesPage() {
       await loadExpenses();
     }
     setSubmitting(false);
+  };
+
+  const handleDeleteExpense = async () => {
+    if (!deleteTarget || !isOnline) return;
+    setDeleting(true);
+    setFeedback(null);
+    const { error } = await supabase.rpc('rpc_delete_expense', {
+      p_expense_id: deleteTarget.id,
+      p_reason: deleteReason.trim(),
+    });
+    if (error) {
+      setFeedback({ type: 'error', msg: error.message });
+    } else {
+      setFeedback({
+        type: 'success',
+        msg: `Pengeluaran "${deleteTarget.description}" (${formatIDR(deleteTarget.amount)}) berhasil dihapus.`,
+      });
+      setDeleteTarget(null);
+      setDeleteReason('');
+      await loadExpenses();
+    }
+    setDeleting(false);
   };
 
   return (
@@ -214,20 +239,82 @@ export function ExpensesPage() {
           ) : (
             <div className="divide-y divide-slate-100">
               {expenses.map((exp) => (
-                <div key={exp.id} className="flex items-start justify-between py-3 text-sm">
-                  <div>
+                <div key={exp.id} className="flex items-start justify-between gap-3 py-3 text-sm">
+                  <div className="min-w-0">
                     <div className="font-semibold text-slate-900">{exp.description}</div>
                     <div className="text-xs text-slate-500">
                       {exp.category?.name} • {formatDateID(exp.expense_date)} • {exp.employee?.full_name}
                     </div>
                   </div>
-                  <div className="font-bold tabular-nums text-rose-700">{formatIDR(exp.amount)}</div>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <div className="font-bold tabular-nums text-rose-700">{formatIDR(exp.amount)}</div>
+                    <button
+                      type="button"
+                      disabled={!isOnline}
+                      onClick={() => {
+                        setDeleteTarget(exp);
+                        setDeleteReason('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Hapus
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-center gap-2 text-base font-bold text-red-700">
+              <Trash2 className="h-5 w-5" />
+              Hapus Pengeluaran Operasional
+            </div>
+            <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+              <div>
+                Keterangan: <strong className="text-slate-900">{deleteTarget.description}</strong>
+              </div>
+              <div>
+                Nominal: <strong className="text-rose-700">{formatIDR(deleteTarget.amount)}</strong> • {formatDateID(deleteTarget.expense_date)}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Alasan Hapus (Opsional)
+              </label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="Contoh: Salah input / duplikat"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleting || !isOnline}
+                onClick={handleDeleteExpense}
+                className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleting ? 'Menghapus...' : 'Konfirmasi Hapus'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </EmployeeLayout>
   );
 }

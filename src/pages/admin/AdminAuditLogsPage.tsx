@@ -213,7 +213,7 @@ export function AdminAuditLogsPage() {
       if (actionFilter.trim()) q = q.ilike('action', `%${actionFilter.trim()}%`);
       const { data } = await q;
       const filtered = ((data as AuditLog[]) || []).filter((l) =>
-        /(REVERSAL|CHANGED|EDIT|UPDATE|ADJUST)/i.test(l.action || '')
+        /(REVERSAL|CHANGED|EDIT|UPDATE|ADJUST|DELETED)/i.test(l.action || '')
       );
       setTotalCount(filtered.length);
       const from = page * pageSize;
