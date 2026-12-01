@@ -149,6 +149,7 @@ export function ProductSalesPage() {
         .select('employee_id, total_amount')
         .eq('branch_id', profile.branch_id)
         .eq('payment_source', 'CASH')
+        .eq('status', 'SUCCESS')
         .gte('purchase_date', startDate)
         .lte('purchase_date', endDate),
       supabase
