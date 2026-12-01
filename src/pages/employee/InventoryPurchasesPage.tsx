@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus, Wallet, History, RotateCcw } from 'lucide-react';
+import { PackagePlus, Wallet, History, RotateCcw, Search, X } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -38,6 +38,7 @@ export function InventoryPurchasesPage() {
   const gate = useShiftGate();
 
   const [products, setProducts] = useState<ProductWithDetails[]>([]);
+  const [productSearch, setProductSearch] = useState('');
   const [selectedProductId, setSelectedProductId] = useState('');
   const [unitId, setUnitId] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -150,6 +151,12 @@ export function InventoryPurchasesPage() {
       loadHistory();
     }
   }, [activeTab, loadHistory]);
+
+  const filteredProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter((p) => p.name.toLowerCase().includes(q));
+  }, [products, productSearch]);
 
   const selectedProduct = products.find((p) => p.id === selectedProductId);
 
@@ -331,23 +338,59 @@ export function InventoryPurchasesPage() {
 
           <div className="space-y-1">
             <label className="block text-sm font-medium text-slate-700">Pilih Produk *</label>
-            <select
-              value={selectedProductId}
-              onChange={(e) => {
-                const pid = e.target.value;
-                setSelectedProductId(pid);
-                const found = products.find((p) => p.id === pid);
-                if (found) setUnitId(found.purchase_unit_id);
-              }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium"
-            >
-              {products.length === 0 && <option value="">Belum ada produk (buat di Manajemen Stok)</option>}
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} (Stok: {p.inventory_balances?.[0]?.stock_base ?? 0} {p.base_unit?.name})
-                </option>
-              ))}
-            </select>
+            <div className="overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500">
+              <div className="relative border-b border-slate-200 bg-slate-50/70">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={productSearch}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setProductSearch(val);
+                    const q = val.trim().toLowerCase();
+                    const matches = q
+                      ? products.filter((p) => p.name.toLowerCase().includes(q))
+                      : products;
+                    if (matches.length > 0 && !matches.some((p) => p.id === selectedProductId)) {
+                      setSelectedProductId(matches[0].id);
+                      setUnitId(matches[0].purchase_unit_id);
+                    }
+                  }}
+                  placeholder="Cari nama produk..."
+                  className="w-full bg-transparent py-2 pl-9 pr-8 text-sm focus:outline-none"
+                />
+                {productSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setProductSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label="Hapus pencarian"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <select
+                value={selectedProductId}
+                onChange={(e) => {
+                  const pid = e.target.value;
+                  setSelectedProductId(pid);
+                  const found = products.find((p) => p.id === pid);
+                  if (found) setUnitId(found.purchase_unit_id);
+                }}
+                className="w-full bg-white px-3 py-2.5 text-sm font-medium focus:outline-none"
+              >
+                {products.length === 0 && <option value="">Belum ada produk (buat di Manajemen Stok)</option>}
+                {products.length > 0 && filteredProducts.length === 0 && (
+                  <option value="">Tidak ada produk cocok dengan &quot;{productSearch}&quot;</option>
+                )}
+                {filteredProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (Stok: {p.inventory_balances?.[0]?.stock_base ?? 0} {p.base_unit?.name})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
