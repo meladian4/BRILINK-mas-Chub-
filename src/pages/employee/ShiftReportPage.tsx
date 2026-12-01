@@ -74,7 +74,24 @@ export function ShiftReportPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [exportingTxPdf, setExportingTxPdf] = useState(false);
+  const [printedTxPdf, setPrintedTxPdf] = useState(false);
+  const [printedShiftPdf, setPrintedShiftPdf] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (!openShift?.id) {
+      setPrintedTxPdf(false);
+      setPrintedShiftPdf(false);
+      return;
+    }
+    try {
+      setPrintedTxPdf(localStorage.getItem(`bb_shift_tx_pdf_${openShift.id}`) === '1');
+      setPrintedShiftPdf(localStorage.getItem(`bb_shift_report_pdf_${openShift.id}`) === '1');
+    } catch {
+      setPrintedTxPdf(false);
+      setPrintedShiftPdf(false);
+    }
+  }, [openShift?.id]);
 
   // Open Shift form
   const [shiftType, setShiftType] = useState<ShiftType>(profile?.default_shift || 'MORNING');
@@ -387,6 +404,13 @@ export function ShiftReportPage() {
       headers: ['Waktu', 'Layanan', 'No. Ref', 'Nominal', 'Admin', 'Pot. Bank', 'Fee Bersih', 'Status'],
       rows,
     });
+
+    setPrintedTxPdf(true);
+    try {
+      localStorage.setItem(`bb_shift_tx_pdf_${openShift.id}`, '1');
+    } catch {
+      // Ignore storage errors on restricted browsers
+    }
   };
 
   const handleExportCloseShiftPDF = () => {
@@ -544,6 +568,13 @@ export function ShiftReportPage() {
       monthlyFeeSummaryRows,
       filename: `laporan-tutup-shift-${ym}`,
     });
+
+    setPrintedShiftPdf(true);
+    try {
+      localStorage.setItem(`bb_shift_report_pdf_${openShift.id}`, '1');
+    } catch {
+      // Ignore storage errors on restricted browsers
+    }
   };
 
   const handleOpenShift = async (e: React.FormEvent) => {
@@ -582,6 +613,18 @@ export function ShiftReportPage() {
   const handleCloseShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isOnline || !openShift) return;
+    if (!printedTxPdf || !printedShiftPdf) {
+      const missing = [
+        !printedTxPdf && 'PDF Laporan Transaksi',
+        !printedShiftPdf && 'PDF Laporan Shift',
+      ]
+        .filter(Boolean)
+        .join(' dan ');
+      const printMsg = `Wajib cetak laporan terlebih dahulu sebelum tutup shift! Belum dicetak: ${missing}.`;
+      setFeedback({ type: 'error', msg: printMsg });
+      window.alert(`⚠️ ${printMsg}`);
+      return;
+    }
     if (discrepancy !== 0 && !discrepancyReason.trim()) {
       setFeedback({
         type: 'error',
@@ -629,6 +672,12 @@ export function ShiftReportPage() {
     if (error) {
       setFeedback({ type: 'error', msg: error.message });
     } else {
+      try {
+        localStorage.removeItem(`bb_shift_tx_pdf_${openShift.id}`);
+        localStorage.removeItem(`bb_shift_report_pdf_${openShift.id}`);
+      } catch {
+        // Ignore storage errors
+      }
       setFeedback({
         type: 'success',
         msg: 'Laporan tutup shift berhasil disimpan! Saldo otomatis diteruskan ke layar Serah Terima Shift.',
@@ -1328,6 +1377,23 @@ export function ShiftReportPage() {
                     Cetak PDF Laporan Shift
                   </button>
                 </div>
+                {printedTxPdf && printedShiftPdf ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                    ✓ PDF Laporan Transaksi & Laporan Shift sudah dicetak — siap tutup shift.
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    <p className="font-bold">Wajib cetak kedua PDF laporan sebelum Tutup Shift:</p>
+                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-semibold">
+                      <span className={printedTxPdf ? 'text-emerald-700' : 'text-amber-800'}>
+                        {printedTxPdf ? '✓' : '•'} PDF Laporan Transaksi {printedTxPdf ? '(Sudah)' : '(Belum)'}
+                      </span>
+                      <span className={printedShiftPdf ? 'text-emerald-700' : 'text-amber-800'}>
+                        {printedShiftPdf ? '✓' : '•'} PDF Laporan Shift {printedShiftPdf ? '(Sudah)' : '(Belum)'}
+                      </span>
+                    </div>
+                  </div>
+                )}
                 <button
                   type="submit"
                   disabled={submitting || !isOnline}
