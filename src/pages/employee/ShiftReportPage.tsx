@@ -243,6 +243,7 @@ export function ShiftReportPage() {
           .select('id, adjustment_type, amount, settled_amount, remark, employee:user_profiles(full_name)')
           .eq('branch_id', profile.branch_id)
           .eq('status', 'OPEN')
+          .eq('adjustment_date', todayIso)
           .order('created_at', { ascending: false }),
       ]);
       setRecon((reconData as ShiftReconciliation) || null);
