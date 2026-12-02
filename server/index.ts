@@ -18,9 +18,10 @@ const pool = new Pool({
   max: 20,
 });
 
-// Cast BIGINT (OID 20) to JS number cleanly (all IDR values fit safely in Number.MAX_SAFE_INTEGER)
+// Cast BIGINT (OID 20) to JS number cleanly & keep DATE (OID 1082) as plain 'YYYY-MM-DD' string
 import pg from 'pg';
 pg.types.setTypeParser(20, (val: string) => Number.parseInt(val, 10));
+pg.types.setTypeParser(1082, (val: string) => val);
 
 const bus = new EventEmitter();
 bus.setMaxListeners(100);

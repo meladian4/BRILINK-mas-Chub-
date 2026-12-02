@@ -27,6 +27,7 @@ import { supabase } from '../../lib/supabase';
 import {
   formatIDR,
   formatNumber,
+  formatDateID,
   jakartaTodayISO,
   jakartaCurrentMonth,
   getMonthDateRange,
@@ -914,7 +915,7 @@ export function AdminDashboardPage() {
                       <div>
                         <div className="font-bold text-slate-900">{adj.remark}</div>
                         <div className="text-slate-500">
-                          {adj.adjustment_date} • oleh {adj.employee_name}
+                          {formatDateID(adj.adjustment_date)} • oleh {adj.employee_name}
                         </div>
                       </div>
                       <span
