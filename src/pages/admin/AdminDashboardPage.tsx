@@ -69,6 +69,29 @@ export function AdminDashboardPage() {
       employee_name: string;
     }>
   >([]);
+  const [branchExpenseRows, setBranchExpenseRows] = useState<
+    Array<{
+      id: string;
+      expense_date: string;
+      description: string;
+      amount: number;
+      category_name: string;
+      employee_name: string;
+    }>
+  >([]);
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseModalLoading, setExpenseModalLoading] = useState(false);
+  const [expenseModalRows, setExpenseModalRows] = useState<
+    Array<{
+      id: string;
+      expense_date: string;
+      description: string;
+      amount: number;
+      branch_name: string;
+      category_name: string;
+      employee_name: string;
+    }>
+  >([]);
 
   const effectiveRange = useMemo(() => {
     if (mode === 'today') {
@@ -134,8 +157,9 @@ export function AdminDashboardPage() {
     setBranchAdminRows([]);
     setBranchFeeBriTotal(0);
     setBranchOpenAdjustments([]);
+    setBranchExpenseRows([]);
 
-    const [{ data: txData }, { data: caOpenData }, { data: frData }] = await Promise.all([
+    const [{ data: txData }, { data: caOpenData }, { data: frData }, { data: expData }] = await Promise.all([
       supabase
         .from('brilink_transactions')
         .select('employee_id, nominal, net_fee, status, employee:user_profiles(full_name, username)')
@@ -156,6 +180,14 @@ export function AdminDashboardPage() {
         .eq('branch_id', b.branch_id)
         .gte('record_date', effectiveRange.start)
         .lte('record_date', effectiveRange.end),
+      supabase
+        .from('expenses')
+        .select('id, expense_date, description, amount, category:expense_categories(name), employee:user_profiles(full_name)')
+        .eq('branch_id', b.branch_id)
+        .gte('expense_date', effectiveRange.start)
+        .lte('expense_date', effectiveRange.end)
+        .order('expense_date', { ascending: false })
+        .order('created_at', { ascending: false }),
     ]);
 
     const adminMap = new Map<
@@ -237,7 +269,61 @@ export function AdminDashboardPage() {
     setBranchAdminRows(Array.from(adminMap.values()).sort((a, b2) => b2.total_fee - a.total_fee));
     setBranchOpenAdjustments(openAdjList);
     setBranchFeeBriTotal(briSum);
+    setBranchExpenseRows(
+      ((expData as unknown as Array<{
+        id: string;
+        expense_date: string;
+        description: string;
+        amount: number;
+        category?: { name: string } | null;
+        employee?: { full_name: string } | null;
+      }>) || []).map((ex) => ({
+        id: ex.id,
+        expense_date: ex.expense_date,
+        description: ex.description,
+        amount: Number(ex.amount || 0),
+        category_name: ex.category?.name || 'Operasional',
+        employee_name: ex.employee?.full_name || '-',
+      }))
+    );
     setBranchDetailLoading(false);
+  };
+
+  const openExpenseBreakdown = async () => {
+    setExpenseModalOpen(true);
+    setExpenseModalLoading(true);
+    setExpenseModalRows([]);
+    let q = supabase
+      .from('expenses')
+      .select('id, expense_date, description, amount, branch:branches(name), category:expense_categories(name), employee:user_profiles(full_name)')
+      .gte('expense_date', effectiveRange.start)
+      .lte('expense_date', effectiveRange.end)
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (selectedBranchId !== 'ALL') {
+      q = q.eq('branch_id', selectedBranchId);
+    }
+    const { data } = await q;
+    setExpenseModalRows(
+      ((data as unknown as Array<{
+        id: string;
+        expense_date: string;
+        description: string;
+        amount: number;
+        branch?: { name: string } | null;
+        category?: { name: string } | null;
+        employee?: { full_name: string } | null;
+      }>) || []).map((ex) => ({
+        id: ex.id,
+        expense_date: ex.expense_date,
+        description: ex.description,
+        amount: Number(ex.amount || 0),
+        branch_name: ex.branch?.name || '-',
+        category_name: ex.category?.name || 'Operasional',
+        employee_name: ex.employee?.full_name || '-',
+      }))
+    );
+    setExpenseModalLoading(false);
   };
 
   useEffect(() => {
@@ -494,10 +580,11 @@ export function AdminDashboardPage() {
             {
               label: 'Biaya Operasional',
               value: formatIDR(totals.expenses),
-              sub: 'Di luar kulakan stok',
+              sub: 'Klik untuk lihat rincian',
               icon: Receipt,
               valColor: 'text-[#DC2626]',
               iconBg: 'bg-[#DC2626]/10 text-[#DC2626]',
+              onClick: openExpenseBreakdown,
             },
             {
               label: 'Aset Persediaan',
@@ -510,7 +597,11 @@ export function AdminDashboardPage() {
           ].map((k) => {
             const Icon = k.icon;
             return (
-              <div key={k.label} className="fintech-card p-4">
+              <div
+                key={k.label}
+                onClick={k.onClick}
+                className={`fintech-card p-4 ${k.onClick ? 'cursor-pointer transition hover:ring-2 hover:ring-red-200' : ''}`}
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-500">{k.label}</span>
                   <span className={`rounded-lg p-1.5 ${k.iconBg}`}>
@@ -932,10 +1023,110 @@ export function AdminDashboardPage() {
               </div>
             )}
 
+            {branchExpenseRows.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-sm font-bold text-[#102A56]">
+                  Rincian Pengeluaran Operasional ({branchExpenseRows.length})
+                </h4>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+                  {branchExpenseRows.map((ex) => (
+                    <div key={ex.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900">{ex.description}</div>
+                        <div className="text-slate-500">
+                          {formatDateID(ex.expense_date)} • {ex.category_name} • oleh {ex.employee_name}
+                        </div>
+                      </div>
+                      <span className="font-extrabold tabular-nums text-red-600">
+                        -{formatIDR(ex.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setBranchDetailTarget(null)}
+                className="rounded-xl bg-[#102A56] px-4 py-2 text-xs font-bold text-white hover:bg-[#193B75]"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Rincian Biaya Operasional */}
+      {expenseModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#102A56]">
+                  Rincian Biaya Operasional —{' '}
+                  {selectedBranchId === 'ALL'
+                    ? 'Semua Cabang'
+                    : branchesList.find((b) => b.id === selectedBranchId)?.name || 'Cabang'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Periode:{' '}
+                  {effectiveRange.start === effectiveRange.end
+                    ? formatDateID(effectiveRange.start)
+                    : `${formatDateID(effectiveRange.start)} s/d ${formatDateID(effectiveRange.end)}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpenseModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {expenseModalLoading ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500">
+                Memuat rincian pengeluaran...
+              </div>
+            ) : expenseModalRows.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500">
+                Tidak ada pengeluaran operasional pada periode ini.
+              </div>
+            ) : (
+              <>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+                  {expenseModalRows.map((ex) => (
+                    <div key={ex.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900">{ex.description}</div>
+                        <div className="text-slate-500">
+                          {selectedBranchId === 'ALL' ? `${ex.branch_name} • ` : ''}
+                          {formatDateID(ex.expense_date)} • {ex.category_name} • oleh {ex.employee_name}
+                        </div>
+                      </div>
+                      <span className="text-sm font-extrabold tabular-nums text-red-600">
+                        -{formatIDR(ex.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-extrabold text-red-800">
+                  <span>Total Pengeluaran ({expenseModalRows.length} item)</span>
+                  <span className="tabular-nums">
+                    -{formatIDR(expenseModalRows.reduce((s, r) => s + r.amount, 0))}
+                  </span>
+                </div>
+              </>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setExpenseModalOpen(false)}
                 className="rounded-xl bg-[#102A56] px-4 py-2 text-xs font-bold text-white hover:bg-[#193B75]"
               >
                 Tutup
