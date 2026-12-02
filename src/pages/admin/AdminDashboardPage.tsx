@@ -96,7 +96,9 @@ export function AdminDashboardPage() {
     let caQuery = supabase
       .from('cash_adjustments')
       .select('branch_id, adjustment_type, amount, settled_amount')
-      .eq('status', 'OPEN');
+      .eq('status', 'OPEN')
+      .gte('adjustment_date', effectiveRange.start)
+      .lte('adjustment_date', effectiveRange.end);
     if (selectedBranchId !== 'ALL') {
       caQuery = caQuery.eq('branch_id', selectedBranchId);
     }
@@ -144,6 +146,8 @@ export function AdminDashboardPage() {
         .select('id, employee_id, adjustment_date, adjustment_type, amount, settled_amount, remark, employee:user_profiles(full_name, username)')
         .eq('branch_id', b.branch_id)
         .eq('status', 'OPEN')
+        .gte('adjustment_date', effectiveRange.start)
+        .lte('adjustment_date', effectiveRange.end)
         .order('created_at', { ascending: false }),
       supabase
         .from('fee_records')
