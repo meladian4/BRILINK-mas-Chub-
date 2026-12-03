@@ -1631,9 +1631,15 @@ export function ShiftReportPage() {
                     </div>
                   </div>
                 )}
+                {openShift && profile?.id && openShift.employee_id !== profile.id && (
+                  <div className="rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2.5 text-xs font-semibold text-slate-800">
+                    Mode Hanya Baca (Read-Only): Shift aktif dipegang oleh{' '}
+                    <strong>{openShift.employee?.full_name || 'Admin Lain'}</strong>. Hanya akun pembuka shift yang dapat menutup shift ini.
+                  </div>
+                )}
                 <button
                   type="submit"
-                  disabled={submitting || !isOnline}
+                  disabled={submitting || !isOnline || Boolean(openShift && profile?.id && openShift.employee_id !== profile.id)}
                   className="w-full rounded-xl bg-[#102A56] py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-[#193B75] disabled:opacity-50"
                 >
                   {submitting ? 'Menyimpan Laporan...' : 'Tutup Shift & Kirim ke Serah Terima'}

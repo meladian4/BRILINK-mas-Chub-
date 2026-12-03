@@ -243,6 +243,20 @@ export function EmployeeHomePage() {
           </Link>
         )}
 
+        {openShift && profile?.id && openShift.employee_id !== profile.id && (
+          <div className="flex items-center gap-3 rounded-2xl border border-slate-300 bg-slate-100 p-4 text-slate-800">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-slate-600" />
+            <div className="text-xs">
+              <div className="text-sm font-extrabold">
+                Mode Hanya Baca (Read-Only) — Shift Aktif Dipegang oleh {openShift.employee?.full_name || 'Admin Lain'}
+              </div>
+              <div className="mt-0.5 text-slate-600">
+                Akun Anda sedang tidak memegang shift aktif sehingga tidak dapat melakukan transaksi. Anda tetap dapat melihat beranda, riwayat, dan laporan.
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Prominent Branch Balance Card (Deep Navy) */}
         <section className="rounded-2xl bg-[#102A56] p-5 text-white shadow-[0_4px_16px_rgba(16,42,86,0.16)]">
           <div className="flex items-start justify-between gap-2">
