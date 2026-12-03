@@ -189,6 +189,11 @@ const RELATIONS: Record<string, Record<string, RelDef>> = {
   cash_adjustments: {
     branch: { table: 'branches', localCol: 'branch_id', foreignCol: 'id', many: false },
     employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
+    settlements: { table: 'cash_adjustment_settlements', localCol: 'id', foreignCol: 'adjustment_id', many: true },
+  },
+  cash_adjustment_settlements: {
+    adjustment: { table: 'cash_adjustments', localCol: 'adjustment_id', foreignCol: 'id', many: false },
+    employee: { table: 'user_profiles', localCol: 'employee_id', foreignCol: 'id', many: false },
   },
 };
 

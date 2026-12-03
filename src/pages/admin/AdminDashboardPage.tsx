@@ -28,6 +28,7 @@ import {
   formatIDR,
   formatNumber,
   formatDateID,
+  formatDateTimeID,
   jakartaTodayISO,
   jakartaCurrentMonth,
   getMonthDateRange,
@@ -64,9 +65,18 @@ export function AdminDashboardPage() {
       id: string;
       adjustment_date: string;
       adjustment_type: 'SURPLUS' | 'MINUS';
+      status: 'OPEN' | 'RESOLVED';
+      amount: number;
       remaining: number;
       remark: string;
       employee_name: string;
+      settlements: Array<{
+        id: string;
+        notes: string;
+        balance_effect: number;
+        settled_at: string;
+        employee_name: string;
+      }>;
     }>
   >([]);
   const [branchExpenseRows, setBranchExpenseRows] = useState<
@@ -168,9 +178,8 @@ export function AdminDashboardPage() {
         .lte('transaction_date', effectiveRange.end),
       supabase
         .from('cash_adjustments')
-        .select('id, employee_id, adjustment_date, adjustment_type, amount, settled_amount, remark, employee:user_profiles(full_name, username)')
+        .select('id, employee_id, adjustment_date, adjustment_type, status, amount, settled_amount, remark, employee:user_profiles(full_name, username)')
         .eq('branch_id', b.branch_id)
-        .eq('status', 'OPEN')
         .gte('adjustment_date', effectiveRange.start)
         .lte('adjustment_date', effectiveRange.end)
         .order('created_at', { ascending: false }),
@@ -226,39 +235,92 @@ export function AdminDashboardPage() {
       adminMap.set(tx.employee_id, row);
     }
 
-    const openAdjList: Array<{
-      id: string;
-      adjustment_date: string;
-      adjustment_type: 'SURPLUS' | 'MINUS';
-      remaining: number;
-      remark: string;
-      employee_name: string;
-    }> = [];
-
-    for (const ca of (caOpenData as unknown as Array<{
+    const adjRows = (caOpenData as unknown as Array<{
       id: string;
       employee_id: string;
       adjustment_date: string;
       adjustment_type: 'SURPLUS' | 'MINUS';
+      status: 'OPEN' | 'RESOLVED';
       amount: number;
       settled_amount: number;
       remark: string;
       employee?: { full_name: string; username: string } | null;
-    }>) || []) {
+    }>) || [];
+    const adjIds = adjRows.map((a) => a.id).filter(Boolean);
+    const settlementsByAdj = new Map<
+      string,
+      Array<{
+        id: string;
+        notes: string;
+        balance_effect: number;
+        settled_at: string;
+        employee_name: string;
+      }>
+    >();
+    if (adjIds.length > 0) {
+      const { data: stRows } = await supabase
+        .from('cash_adjustment_settlements')
+        .select('id, adjustment_id, notes, balance_effect, settled_at, employee:user_profiles(full_name)')
+        .in('adjustment_id', adjIds)
+        .order('settled_at', { ascending: true });
+      for (const st of (stRows as unknown as Array<{
+        id: string;
+        adjustment_id: string;
+        notes: string;
+        balance_effect: number;
+        settled_at: string;
+        employee?: { full_name: string } | null;
+      }>) || []) {
+        const list = settlementsByAdj.get(st.adjustment_id) || [];
+        list.push({
+          id: st.id,
+          notes: st.notes || '-',
+          balance_effect: Number(st.balance_effect || 0),
+          settled_at: st.settled_at,
+          employee_name: st.employee?.full_name || 'Admin',
+        });
+        settlementsByAdj.set(st.adjustment_id, list);
+      }
+    }
+
+    const openAdjList: Array<{
+      id: string;
+      adjustment_date: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      status: 'OPEN' | 'RESOLVED';
+      amount: number;
+      remaining: number;
+      remark: string;
+      employee_name: string;
+      settlements: Array<{
+        id: string;
+        notes: string;
+        balance_effect: number;
+        settled_at: string;
+        employee_name: string;
+      }>;
+    }> = [];
+
+    for (const ca of adjRows) {
       const rem = Math.max(0, Number(ca.amount || 0) - Number(ca.settled_amount || 0));
       const signed = ca.adjustment_type === 'SURPLUS' ? rem : -rem;
-      if (signed === 0) continue;
+      const initialSigned = ca.adjustment_type === 'SURPLUS' ? Number(ca.amount || 0) : -Number(ca.amount || 0);
       openAdjList.push({
         id: ca.id,
         adjustment_date: ca.adjustment_date,
         adjustment_type: ca.adjustment_type,
+        status: ca.status,
+        amount: initialSigned,
         remaining: signed,
         remark: ca.remark || '-',
         employee_name: ca.employee?.full_name || 'Admin',
+        settlements: settlementsByAdj.get(ca.id) || [],
       });
-      const row = adminMap.get(ca.employee_id);
-      if (row) {
-        row.surplus_shortage += signed;
+      if (ca.status === 'OPEN' && signed !== 0) {
+        const row = adminMap.get(ca.employee_id);
+        if (row) {
+          row.surplus_shortage += signed;
+        }
       }
     }
 
@@ -998,25 +1060,70 @@ export function AdminDashboardPage() {
             {branchOpenAdjustments.length > 0 && (
               <div className="space-y-2">
                 <h4 className="text-sm font-bold text-[#102A56]">
-                  Surplus / Minus Belum Selesai (Open)
+                  Rincian Surplus / Minus &amp; Penyelesaian ({branchOpenAdjustments.length})
                 </h4>
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
                   {branchOpenAdjustments.map((adj) => (
-                    <div key={adj.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                      <div>
-                        <div className="font-bold text-slate-900">{adj.remark}</div>
-                        <div className="text-slate-500">
-                          {formatDateID(adj.adjustment_date)} • oleh {adj.employee_name}
+                    <div key={adj.id} className="space-y-2 px-4 py-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                adj.status === 'OPEN'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {adj.status === 'OPEN' ? 'Aktif' : 'Selesai'}
+                            </span>
+                            <span className="font-bold text-slate-900">{adj.remark}</span>
+                          </div>
+                          <div className="mt-0.5 text-slate-500">
+                            {formatDateID(adj.adjustment_date)} • oleh {adj.employee_name} • Awal:{' '}
+                            {adj.amount > 0 ? '+' : ''}
+                            {formatIDR(adj.amount)}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div
+                            className={`text-sm font-extrabold ${
+                              adj.remaining > 0
+                                ? 'text-emerald-700'
+                                : adj.remaining < 0
+                                  ? 'text-red-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {adj.status === 'OPEN'
+                              ? `Sisa ${adj.remaining > 0 ? '+' : ''}${formatIDR(adj.remaining)}`
+                              : 'Rp0 (Lunas)'}
+                          </div>
                         </div>
                       </div>
-                      <span
-                        className={`text-sm font-extrabold tabular-nums ${
-                          adj.remaining > 0 ? 'text-emerald-700' : 'text-red-600'
-                        }`}
-                      >
-                        {adj.remaining > 0 ? '+' : ''}
-                        {formatIDR(adj.remaining)}
-                      </span>
+                      {adj.settlements.length > 0 && (
+                        <div className="space-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                          {adj.settlements.map((st) => (
+                            <div key={st.id} className="flex items-start justify-between gap-2 text-[11px]">
+                              <div>
+                                <span className="font-semibold text-slate-700">Penyelesaian:</span>{' '}
+                                {st.notes}
+                                <div className="text-[10px] text-slate-400">
+                                  {st.employee_name} • {formatDateTimeID(st.settled_at)}
+                                </div>
+                              </div>
+                              <span
+                                className={`shrink-0 font-bold tabular-nums ${
+                                  st.balance_effect >= 0 ? 'text-emerald-700' : 'text-red-600'
+                                }`}
+                              >
+                                {st.balance_effect >= 0 ? '+' : ''}
+                                {formatIDR(st.balance_effect)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

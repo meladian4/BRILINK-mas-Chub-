@@ -617,7 +617,9 @@ export function ShiftReportPage() {
     const todayTotalBrilinkFee = todayFeeAccounts.reduce((sum, acc) => sum + acc.total_brilink_fee, 0);
     const todayTotalFeeBri = savedTodayFeeBri + feeBriAmount;
     const todaySavedSurplus = todaySurplusReports.reduce((sum, r) => sum + Number(r.surplus_shortage || 0), 0);
-    const todayTotalSurplus = todaySavedSurplus + surplusShortage;
+    const hasClosingInput = closeAtm > 0 || closeCash > 0 || closeAppTotal > 0;
+    const activeShiftDiscrepancy = hasClosingInput ? discrepancy : 0;
+    const todayTotalSurplus = todaySavedSurplus + activeShiftDiscrepancy + surplusShortage;
 
     const todayFeeRows: [string, string, string][] = todayFeeAccounts.map((acc) => [
       `${acc.full_name} (@${acc.username})`,
@@ -637,6 +639,15 @@ export function ShiftReportPage() {
         value: `${r.surplus_shortage > 0 ? '+' : ''}${formatIDR(r.surplus_shortage)}`,
         tone: (r.surplus_shortage > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
       })),
+      ...(activeShiftDiscrepancy !== 0
+        ? [
+            {
+              label: `Selisih Saldo Shift Ini${discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}`,
+              value: `${activeShiftDiscrepancy > 0 ? '+' : ''}${formatIDR(activeShiftDiscrepancy)}`,
+              tone: (activeShiftDiscrepancy > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+            },
+          ]
+        : []),
       ...(surplusShortage !== 0
         ? [
             {
@@ -1431,7 +1442,9 @@ export function ShiftReportPage() {
                   (sum, r) => sum + Number(r.surplus_shortage || 0),
                   0
                 );
-                const todayTotalSurplus = todaySavedSurplus + surplusShortage;
+                const hasClosingInput = closeAtm > 0 || closeCash > 0 || closeAppTotal > 0;
+                const activeShiftDiscrepancy = hasClosingInput ? discrepancy : 0;
+                const todayTotalSurplus = todaySavedSurplus + activeShiftDiscrepancy + surplusShortage;
                 return (
                   <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1499,6 +1512,22 @@ export function ShiftReportPage() {
                           </span>
                         </div>
                       ))}
+                      {activeShiftDiscrepancy !== 0 && (
+                        <div className="flex items-center justify-between text-xs text-slate-600">
+                          <span>
+                            Selisih Saldo Shift Ini
+                            {discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}
+                          </span>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              activeShiftDiscrepancy >= 0 ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {activeShiftDiscrepancy > 0 ? '+' : ''}
+                            {formatIDR(activeShiftDiscrepancy)}
+                          </span>
+                        </div>
+                      )}
                       {surplusShortage !== 0 && (
                         <div className="flex items-center justify-between text-xs text-slate-600">
                           <span>
