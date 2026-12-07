@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardCheck, LockOpen, History, AlertTriangle, Receipt, Plus, FileDown } from 'lucide-react';
+import { ClipboardCheck, LockOpen, History, AlertTriangle, Receipt, Plus, FileDown, Trash2 } from 'lucide-react';
 import { EmployeeLayout } from '../../components/EmployeeLayout';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
@@ -117,7 +117,7 @@ export function ShiftReportPage() {
   const [surplusAmount, setSurplusAmount] = useState(0);
   const [surplusRemark, setSurplusRemark] = useState('');
   const [showSurplusPanel, setShowSurplusPanel] = useState(false);
-  const [discrepancyReason, setDiscrepancyReason] = useState('');
+  const [discrepancyItems, setDiscrepancyItems] = useState<Array<{ id: string; amount: number; reason: string }>>([]);
   const [feeAmounts, setFeeAmounts] = useState<Record<string, number>>({});
   const [edcStatus, setEdcStatus] = useState<OperationalCheckStatus>('NORMAL');
   const [edcNotes, setEdcNotes] = useState('');
@@ -434,6 +434,49 @@ export function ShiftReportPage() {
     .reduce((sum, fs) => sum + (feeAmounts[fs.id] || 0), 0);
   const expectedClosingWithFeeBri = (recon?.expected_closing_balance ?? 0) + manualFeeAdditions;
   const discrepancy = recon ? closeTotals.totalBalance - expectedClosingWithFeeBri : 0;
+  const absDiscrepancy = Math.abs(discrepancy);
+  const discrepancyAllocated = discrepancyItems.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.amount || 0)),
+    0
+  );
+  const discrepancyRemaining = absDiscrepancy - discrepancyAllocated;
+  const validDiscrepancyItems = discrepancyItems.filter(
+    (item) => Number(item.amount || 0) > 0 && item.reason.trim() !== ''
+  );
+  const combinedDiscrepancyReason = validDiscrepancyItems
+    .map((item) => `${formatIDR(item.amount)}: ${item.reason.trim()}`)
+    .join('; ');
+
+  useEffect(() => {
+    if (discrepancy === 0) {
+      setDiscrepancyItems((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    const targetAbs = Math.abs(discrepancy);
+    setDiscrepancyItems((prev) => {
+      if (prev.length === 0) {
+        return [{ id: 'disc-1', amount: targetAbs, reason: '' }];
+      }
+      if (prev.length === 1 && !prev[0].reason.trim() && prev[0].amount !== targetAbs) {
+        return [{ ...prev[0], amount: targetAbs }];
+      }
+      return prev;
+    });
+  }, [discrepancy]);
+
+  const validateDiscrepancyItems = (): string | null => {
+    if (discrepancy === 0) return null;
+    if (discrepancyItems.length === 0 || discrepancyAllocated !== absDiscrepancy) {
+      return `Total rincian selisih (${formatIDR(discrepancyAllocated)}) harus sama dengan nilai selisih saldo (${formatIDR(absDiscrepancy)}).`;
+    }
+    const hasInvalidRow = discrepancyItems.some(
+      (item) => Number(item.amount || 0) <= 0 || !item.reason.trim()
+    );
+    if (hasInvalidRow) {
+      return 'Setiap baris rincian selisih wajib memiliki nominal lebih dari Rp0 dan keterangan penyebabnya.';
+    }
+    return null;
+  };
 
   const handleExportTransactionPDF = async () => {
     if (!openShift) return;
@@ -512,8 +555,9 @@ export function ShiftReportPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (discrepancy !== 0 && !discrepancyReason.trim()) {
-      const discrepancyMsg = `Peringatan Keamanan: Terdeteksi Selisih Saldo (${discrepancy > 0 ? '+' : ''}${formatIDR(discrepancy)}). Penjelasan selisih wajib diisi terlebih dahulu sebelum mencetak PDF Laporan Shift.`;
+    const discrepancyError = validateDiscrepancyItems();
+    if (discrepancyError) {
+      const discrepancyMsg = `Peringatan Keamanan: Terdeteksi Selisih Saldo (${discrepancy > 0 ? '+' : ''}${formatIDR(discrepancy)}). ${discrepancyError}`;
       setFeedback({ type: 'error', msg: discrepancyMsg });
       window.alert(`⚠️ ${discrepancyMsg}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -590,11 +634,18 @@ export function ShiftReportPage() {
       ...(discrepancy !== 0
         ? [
             {
-              label: `Selisih Saldo${discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}`,
+              label: `Selisih Saldo${validDiscrepancyItems.length === 1 ? ` (${validDiscrepancyItems[0].reason.trim()})` : ''}`,
               value: `${discrepancy > 0 ? '+' : ''}${formatIDR(discrepancy)}`,
               tone: 'red' as const,
               bold: true,
             },
+            ...(validDiscrepancyItems.length > 1
+              ? validDiscrepancyItems.map((item) => ({
+                  label: `  • ${item.reason.trim()}`,
+                  value: `${discrepancy > 0 ? '+' : '-'}${formatIDR(item.amount)}`,
+                  tone: 'red' as const,
+                }))
+              : []),
           ]
         : []),
     ];
@@ -640,13 +691,19 @@ export function ShiftReportPage() {
         tone: (r.surplus_shortage > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
       })),
       ...(activeShiftDiscrepancy !== 0
-        ? [
-            {
-              label: `Selisih Saldo Shift Ini${discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}`,
-              value: `${activeShiftDiscrepancy > 0 ? '+' : ''}${formatIDR(activeShiftDiscrepancy)}`,
+        ? validDiscrepancyItems.length > 1
+          ? validDiscrepancyItems.map((item) => ({
+              label: `Selisih Saldo Shift Ini (${item.reason.trim()})`,
+              value: `${activeShiftDiscrepancy > 0 ? '+' : '-'}${formatIDR(item.amount)}`,
               tone: (activeShiftDiscrepancy > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
-            },
-          ]
+            }))
+          : [
+              {
+                label: `Selisih Saldo Shift Ini${combinedDiscrepancyReason ? ` (${validDiscrepancyItems[0]?.reason.trim() || combinedDiscrepancyReason})` : ''}`,
+                value: `${activeShiftDiscrepancy > 0 ? '+' : ''}${formatIDR(activeShiftDiscrepancy)}`,
+                tone: (activeShiftDiscrepancy > 0 ? 'emerald' : 'red') as 'emerald' | 'red',
+              },
+            ]
         : []),
       ...(surplusShortage !== 0
         ? [
@@ -769,10 +826,11 @@ export function ShiftReportPage() {
       window.alert(`⚠️ ${printMsg}`);
       return;
     }
-    if (discrepancy !== 0 && !discrepancyReason.trim()) {
+    const discrepancyError = validateDiscrepancyItems();
+    if (discrepancyError) {
       setFeedback({
         type: 'error',
-        msg: `Terdapat selisih saldo ${formatIDR(discrepancy)}. Penjelasan selisih wajib diisi.`,
+        msg: discrepancyError,
       });
       return;
     }
@@ -799,7 +857,7 @@ export function ShiftReportPage() {
       p_cash: closeCash,
       p_amanah_bklpk: closeAppTotal,
       p_surplus_shortage: surplusShortage,
-      p_discrepancy_reason: discrepancyReason.trim(),
+      p_discrepancy_reason: combinedDiscrepancyReason,
       p_edc_status: edcStatus,
       p_edc_notes: edcNotes.trim(),
       p_cctv_status: cctvStatus,
@@ -811,6 +869,13 @@ export function ShiftReportPage() {
       p_fee_items: feeItems,
       p_notes: combinedCloseNotes,
       p_app_balances: closeApps.filter((a) => a.name.trim() !== ''),
+      p_discrepancy_items:
+        discrepancy !== 0
+          ? validDiscrepancyItems.map((item) => ({
+              amount: item.amount,
+              reason: item.reason.trim(),
+            }))
+          : [],
     });
 
     if (error) {
@@ -833,7 +898,7 @@ export function ShiftReportPage() {
       setSurplusAmount(0);
       setSurplusRemark('');
       setShowSurplusPanel(false);
-      setDiscrepancyReason('');
+      setDiscrepancyItems([]);
       setFeeAmounts({});
       setCloseNotes('');
       await loadData();
@@ -1209,23 +1274,109 @@ export function ShiftReportPage() {
                 </div>
 
                 {discrepancy !== 0 && (
-                  <div className="space-y-2 rounded-xl border border-red-300 bg-red-50 p-4">
-                    <div className="flex items-center gap-2 text-sm font-bold text-red-800">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      Terdeteksi Selisih Saldo: {discrepancy > 0 ? '+' : ''}
-                      {formatIDR(discrepancy)}
+                  <div className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-bold text-red-800">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        Terdeteksi Selisih Saldo ({discrepancy > 0 ? 'Surplus' : 'Minus'}):{' '}
+                        {discrepancy > 0 ? '+' : ''}
+                        {formatIDR(discrepancy)}
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                          discrepancyRemaining === 0
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : discrepancyRemaining > 0
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-200 text-red-900'
+                        }`}
+                      >
+                        {discrepancyRemaining === 0
+                          ? 'Total rincian sudah pas'
+                          : discrepancyRemaining > 0
+                            ? `Sisa belum dirinci: ${formatIDR(discrepancyRemaining)}`
+                            : `Kelebihan rincian: ${formatIDR(Math.abs(discrepancyRemaining))}`}
+                      </span>
                     </div>
                     <p className="text-xs text-red-700">
-                      Selisih akan dicatat permanen dan dikirim sebagai notifikasi ke Super Admin.
+                      Rincikan penyebab selisih agar totalnya pas <strong>{formatIDR(absDiscrepancy)}</strong>. Setiap baris akan dicatat terpisah di menu Surplus / Minus agar bisa diselesaikan masing-masing.
                     </p>
-                    <textarea
-                      rows={2}
-                      required
-                      value={discrepancyReason}
-                      onChange={(e) => setDiscrepancyReason(e.target.value)}
-                      placeholder="WAJIB: Jelaskan penyebab selisih saldo..."
-                      className="w-full rounded-lg border border-red-300 bg-white p-2.5 text-sm"
-                    />
+
+                    <div className="space-y-2">
+                      {discrepancyItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="grid grid-cols-1 gap-2 rounded-lg border border-red-200 bg-white p-2.5 sm:grid-cols-[180px_1fr_auto] sm:items-end"
+                        >
+                          <div>
+                            <CurrencyInput
+                              label={`Nominal #${idx + 1}`}
+                              value={item.amount}
+                              onChange={(val) =>
+                                setDiscrepancyItems((prev) =>
+                                  prev.map((row) => (row.id === item.id ? { ...row, amount: val } : row))
+                                )
+                              }
+                              placeholder="Nominal"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="block text-sm font-semibold text-[#102A56]">
+                              Penyebab Selisih <span className="text-[#DC2626]">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={item.reason}
+                              onChange={(e) =>
+                                setDiscrepancyItems((prev) =>
+                                  prev.map((row) =>
+                                    row.id === item.id ? { ...row, reason: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder={
+                                idx === 0
+                                  ? 'Contoh: Salah TF ke atas nama Budi'
+                                  : 'Contoh: Belum ditemukan'
+                              }
+                              className="w-full rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-red-400 focus:outline-none"
+                            />
+                          </div>
+                          {discrepancyItems.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDiscrepancyItems((prev) => prev.filter((row) => row.id !== item.id))
+                              }
+                              title="Hapus baris rincian"
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {discrepancyRemaining > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiscrepancyItems((prev) => [
+                            ...prev,
+                            {
+                              id: `disc-${Date.now()}-${prev.length + 1}`,
+                              amount: discrepancyRemaining,
+                              reason: '',
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Tambah Rincian ({formatIDR(discrepancyRemaining)})
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1512,22 +1663,39 @@ export function ShiftReportPage() {
                           </span>
                         </div>
                       ))}
-                      {activeShiftDiscrepancy !== 0 && (
-                        <div className="flex items-center justify-between text-xs text-slate-600">
-                          <span>
-                            Selisih Saldo Shift Ini
-                            {discrepancyReason.trim() ? ` (${discrepancyReason.trim()})` : ''}
-                          </span>
-                          <span
-                            className={`font-bold tabular-nums ${
-                              activeShiftDiscrepancy >= 0 ? 'text-emerald-700' : 'text-red-600'
-                            }`}
-                          >
-                            {activeShiftDiscrepancy > 0 ? '+' : ''}
-                            {formatIDR(activeShiftDiscrepancy)}
-                          </span>
-                        </div>
-                      )}
+                      {activeShiftDiscrepancy !== 0 &&
+                        (validDiscrepancyItems.length > 1 ? (
+                          validDiscrepancyItems.map((item) => (
+                            <div key={item.id} className="flex items-center justify-between text-xs text-slate-600">
+                              <span>Selisih Saldo Shift Ini ({item.reason.trim()})</span>
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  activeShiftDiscrepancy >= 0 ? 'text-emerald-700' : 'text-red-600'
+                                }`}
+                              >
+                                {activeShiftDiscrepancy > 0 ? '+' : '-'}
+                                {formatIDR(item.amount)}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="flex items-center justify-between text-xs text-slate-600">
+                            <span>
+                              Selisih Saldo Shift Ini
+                              {validDiscrepancyItems[0]?.reason.trim()
+                                ? ` (${validDiscrepancyItems[0].reason.trim()})`
+                                : ''}
+                            </span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                activeShiftDiscrepancy >= 0 ? 'text-emerald-700' : 'text-red-600'
+                              }`}
+                            >
+                              {activeShiftDiscrepancy > 0 ? '+' : ''}
+                              {formatIDR(activeShiftDiscrepancy)}
+                            </span>
+                          </div>
+                        ))}
                       {surplusShortage !== 0 && (
                         <div className="flex items-center justify-between text-xs text-slate-600">
                           <span>
