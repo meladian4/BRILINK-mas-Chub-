@@ -20,12 +20,8 @@ import {
   RefreshCw,
   X,
   Users,
-  Eye,
-  EyeOff,
-  ShieldCheck,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
-import { CurrencyInput } from '../../components/CurrencyInput';
 import { StatusBadge } from '../../components/StatusBadge';
 import { supabase } from '../../lib/supabase';
 import {
@@ -85,14 +81,6 @@ export function AdminDashboardPage() {
       }>;
     }>
   >([]);
-  const [elimTargetId, setElimTargetId] = useState<string | null>(null);
-  const [elimMode, setElimMode] = useState<'ADMIN' | 'BALANCE'>('ADMIN');
-  const [elimAmount, setElimAmount] = useState(0);
-  const [elimNotes, setElimNotes] = useState('');
-  const [elimPassword, setElimPassword] = useState('');
-  const [showElimPassword, setShowElimPassword] = useState(false);
-  const [elimSubmitting, setElimSubmitting] = useState(false);
-  const [elimError, setElimError] = useState<string | null>(null);
   const [branchExpenseRows, setBranchExpenseRows] = useState<
     Array<{
       id: string;
@@ -182,9 +170,6 @@ export function AdminDashboardPage() {
     setBranchFeeBriTotal(0);
     setBranchOpenAdjustments([]);
     setBranchExpenseRows([]);
-    setElimTargetId(null);
-    setElimError(null);
-    setElimPassword('');
 
     const [{ data: txData }, { data: caOpenData }, { data: frData }, { data: expData }] = await Promise.all([
       supabase
@@ -1108,7 +1093,7 @@ export function AdminDashboardPage() {
                             {formatIDR(adj.amount)}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2.5 text-right tabular-nums">
+                        <div className="text-right tabular-nums">
                           <div
                             className={`text-sm font-extrabold ${
                               adj.remaining > 0
@@ -1122,179 +1107,8 @@ export function AdminDashboardPage() {
                               ? `Sisa ${adj.remaining > 0 ? '+' : ''}${formatIDR(adj.remaining)}`
                               : 'Rp0 (Lunas)'}
                           </div>
-                          {adj.status === 'OPEN' && elimTargetId !== adj.id && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setElimTargetId(adj.id);
-                                setElimMode('ADMIN');
-                                setElimAmount(Math.abs(adj.remaining));
-                                setElimNotes('');
-                                setElimPassword('');
-                                setShowElimPassword(false);
-                                setElimError(null);
-                              }}
-                              className="rounded-lg bg-[#102A56] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#1e3a8a]"
-                            >
-                              Eliminasi
-                            </button>
-                          )}
                         </div>
                       </div>
-                      {elimTargetId === adj.id && (
-                        <div className="space-y-2.5 rounded-xl border border-slate-300 bg-white p-3">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#102A56]">
-                            <ShieldCheck className="h-4 w-4 text-blue-600" />
-                            Konfirmasi Eliminasi Super Admin
-                          </div>
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <label
-                              className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-[11px] ${
-                                elimMode === 'ADMIN'
-                                  ? 'border-blue-600 bg-blue-50/70'
-                                  : 'border-slate-200 bg-slate-50'
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                name={`elim-mode-${adj.id}`}
-                                checked={elimMode === 'ADMIN'}
-                                onChange={() => setElimMode('ADMIN')}
-                                className="mt-0.5"
-                              />
-                              <span>
-                                <strong className="block text-slate-900">Eliminasi Administratif</strong>
-                                <span className="text-slate-500">Tutup selisih tanpa ubah saldo shift</span>
-                              </span>
-                            </label>
-                            <label
-                              className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-[11px] ${
-                                elimMode === 'BALANCE'
-                                  ? 'border-blue-600 bg-blue-50/70'
-                                  : 'border-slate-200 bg-slate-50'
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                name={`elim-mode-${adj.id}`}
-                                checked={elimMode === 'BALANCE'}
-                                onChange={() => setElimMode('BALANCE')}
-                                className="mt-0.5"
-                              />
-                              <span>
-                                <strong className="block text-slate-900">Sesuaikan Saldo Shift</strong>
-                                <span className="text-slate-500">Dana ditarik / disetor ke laci shift</span>
-                              </span>
-                            </label>
-                          </div>
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
-                            <div>
-                              <CurrencyInput
-                                label="Nominal"
-                                value={elimAmount}
-                                onChange={setElimAmount}
-                              />
-                            </div>
-                            <div className="space-y-1.5 sm:col-span-2">
-                              <label className="block text-sm font-semibold text-[#102A56]">
-                                Catatan Super Admin <span className="text-[#DC2626]">*</span>
-                              </label>
-                              <input
-                                type="text"
-                                value={elimNotes}
-                                onChange={(e) => setElimNotes(e.target.value)}
-                                placeholder="Contoh: Dana sudah kembali ke saldo real, tutup administratif"
-                                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
-                              />
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
-                            <div className="space-y-1.5">
-                              <label className="block text-sm font-semibold text-[#102A56]">
-                                Password Super Admin <span className="text-[#DC2626]">*</span>
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type={showElimPassword ? 'text' : 'password'}
-                                  value={elimPassword}
-                                  onChange={(e) => setElimPassword(e.target.value)}
-                                  placeholder="Masukkan password akun Super Admin..."
-                                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowElimPassword((v) => !v)}
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                                  aria-label={showElimPassword ? 'Sembunyikan password' : 'Lihat password'}
-                                >
-                                  {showElimPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                </button>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={elimSubmitting}
-                                onClick={() => {
-                                  setElimTargetId(null);
-                                  setElimError(null);
-                                  setElimPassword('');
-                                }}
-                                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                              >
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                disabled={elimSubmitting}
-                                onClick={async () => {
-                                  if (!elimNotes.trim()) {
-                                    setElimError('Catatan Super Admin wajib diisi.');
-                                    return;
-                                  }
-                                  if (!elimPassword) {
-                                    setElimError('Password Super Admin wajib diisi.');
-                                    return;
-                                  }
-                                  if (elimAmount <= 0 || elimAmount > Math.abs(adj.remaining)) {
-                                    setElimError(`Nominal harus antara Rp1 dan ${formatIDR(Math.abs(adj.remaining))}.`);
-                                    return;
-                                  }
-                                  setElimSubmitting(true);
-                                  setElimError(null);
-                                  const { error: rpcErr } = await supabase.rpc('rpc_admin_eliminate_cash_adjustment', {
-                                    p_adjustment_id: adj.id,
-                                    p_mode: elimMode,
-                                    p_settled_amount: elimAmount,
-                                    p_notes: elimNotes.trim(),
-                                    p_password: elimPassword,
-                                  });
-                                  setElimSubmitting(false);
-                                  if (rpcErr) {
-                                    setElimError(rpcErr.message);
-                                    return;
-                                  }
-                                  setElimTargetId(null);
-                                  setElimPassword('');
-                                  setElimNotes('');
-                                  await loadSummary();
-                                  if (branchDetailTarget) {
-                                    await openBranchDetail(branchDetailTarget);
-                                  }
-                                }}
-                                className="rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
-                              >
-                                {elimSubmitting ? 'Memproses...' : 'Konfirmasi Eliminasi'}
-                              </button>
-                            </div>
-                          </div>
-                          {elimError && (
-                            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                              {elimError}
-                            </div>
-                          )}
-                        </div>
-                      )}
                       {adj.settlements.length === 0 && adj.status === 'RESOLVED' && adj.resolution_notes && (
                         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px]">
                           <div className="flex items-start justify-between gap-2">

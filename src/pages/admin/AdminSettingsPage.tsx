@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Database, RefreshCw, Building2, Plus } from 'lucide-react';
+import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { AlertBanner } from '../../components/AlertBanner';
+import { CurrencyInput } from '../../components/CurrencyInput';
 import { supabase } from '../../lib/supabase';
 import { useOnline } from '../../contexts/OnlineContext';
-import { formatNumber } from '../../lib/format';
+import { formatDateID, formatDateTimeID, formatIDR, formatNumber } from '../../lib/format';
 import type { Branch, FeeClassification, FeeSource } from '../../types/database';
 
 interface DbMonitoringStats {
@@ -36,6 +37,37 @@ export function AdminSettingsPage() {
   const [savingBranch, setSavingBranch] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
+  // Surplus / Minus Elimination (Super Admin)
+  const [adjBranchFilter, setAdjBranchFilter] = useState('ALL');
+  const [adjStatusFilter, setAdjStatusFilter] = useState<'OPEN' | 'ALL'>('OPEN');
+  const [adjLoading, setAdjLoading] = useState(false);
+  const [adjRows, setAdjRows] = useState<
+    Array<{
+      id: string;
+      branch_id: string;
+      branch_name: string;
+      branch_code: string;
+      adjustment_date: string;
+      adjustment_type: 'SURPLUS' | 'MINUS';
+      status: 'OPEN' | 'RESOLVED';
+      amount: number;
+      settled_amount: number;
+      remaining: number;
+      remark: string;
+      resolution_notes: string;
+      resolved_at: string | null;
+      employee_name: string;
+    }>
+  >([]);
+  const [elimTargetId, setElimTargetId] = useState<string | null>(null);
+  const [elimMode, setElimMode] = useState<'ADMIN' | 'BALANCE'>('ADMIN');
+  const [elimAmount, setElimAmount] = useState(0);
+  const [elimNotes, setElimNotes] = useState('');
+  const [elimPassword, setElimPassword] = useState('');
+  const [showElimPassword, setShowElimPassword] = useState(false);
+  const [elimSubmitting, setElimSubmitting] = useState(false);
+  const [elimError, setElimError] = useState<string | null>(null);
+
   const loadMonitoring = useCallback(async () => {
     setLoadingStats(true);
     const t0 = performance.now();
@@ -54,10 +86,70 @@ export function AdminSettingsPage() {
     setBranches((br as Branch[]) || []);
   }, []);
 
+  const loadAdjustments = useCallback(async () => {
+    setAdjLoading(true);
+    let q = supabase
+      .from('cash_adjustments')
+      .select(
+        'id, branch_id, adjustment_date, adjustment_type, status, amount, settled_amount, remark, resolution_notes, resolved_at, branch:branches(code, name), employee:user_profiles!cash_adjustments_employee_id_fkey(full_name)'
+      )
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (adjBranchFilter !== 'ALL') {
+      q = q.eq('branch_id', adjBranchFilter);
+    }
+    if (adjStatusFilter === 'OPEN') {
+      q = q.eq('status', 'OPEN');
+    }
+
+    const { data } = await q;
+    const mapped = (
+      (data as unknown as Array<{
+        id: string;
+        branch_id: string;
+        adjustment_date: string;
+        adjustment_type: 'SURPLUS' | 'MINUS';
+        status: 'OPEN' | 'RESOLVED';
+        amount: number;
+        settled_amount: number;
+        remark: string;
+        resolution_notes?: string | null;
+        resolved_at?: string | null;
+        branch?: { code: string; name: string } | null;
+        employee?: { full_name: string } | null;
+      }>) || []
+    ).map((row) => {
+      const rem = Math.max(0, Number(row.amount || 0) - Number(row.settled_amount || 0));
+      return {
+        id: row.id,
+        branch_id: row.branch_id,
+        branch_code: row.branch?.code || '-',
+        branch_name: row.branch?.name || 'Cabang',
+        adjustment_date: row.adjustment_date,
+        adjustment_type: row.adjustment_type,
+        status: row.status,
+        amount: Number(row.amount || 0),
+        settled_amount: Number(row.settled_amount || 0),
+        remaining: rem,
+        remark: row.remark || '-',
+        resolution_notes: row.resolution_notes || '',
+        resolved_at: row.resolved_at || null,
+        employee_name: row.employee?.full_name || 'Admin',
+      };
+    });
+    setAdjRows(mapped);
+    setAdjLoading(false);
+  }, [adjBranchFilter, adjStatusFilter]);
+
   useEffect(() => {
     loadData();
     loadMonitoring();
   }, [loadData, loadMonitoring]);
+
+  useEffect(() => {
+    loadAdjustments();
+  }, [loadAdjustments]);
 
   const updateFeeClassification = async (id: string, cls: FeeClassification) => {
     if (!isOnline) return;
@@ -124,6 +216,303 @@ export function AdminSettingsPage() {
         {feedback && (
           <AlertBanner type={feedback.type} message={feedback.msg} onDismiss={() => setFeedback(null)} />
         )}
+
+        {/* Super Admin Surplus / Minus Elimination */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <ShieldCheck className="h-5 w-5 text-blue-600" />
+                Koreksi &amp; Eliminasi Surplus / Minus
+              </h2>
+              <p className="text-xs text-slate-500">
+                Tindakan khusus Super Admin (wajib verifikasi password) untuk menutup selisih antar-shift secara administratif atau menyesuaikan saldo shift.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={adjBranchFilter}
+                onChange={(e) => setAdjBranchFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+              >
+                <option value="ALL">Semua Cabang</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} — {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={adjStatusFilter}
+                onChange={(e) => setAdjStatusFilter(e.target.value as 'OPEN' | 'ALL')}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+              >
+                <option value="OPEN">Aktif Saja</option>
+                <option value="ALL">Semua (Aktif &amp; Selesai)</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadAdjustments}
+                disabled={adjLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${adjLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {adjRows.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center text-xs text-slate-500">
+              {adjLoading
+                ? 'Memuat daftar surplus / minus...'
+                : adjStatusFilter === 'OPEN'
+                  ? 'Tidak ada Surplus / Minus yang aktif saat ini.'
+                  : 'Belum ada data Surplus / Minus.'}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
+              {adjRows.map((adj) => (
+                <div key={adj.id} className="space-y-2.5 px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                          {adj.branch_code} • {adj.branch_name}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            adj.status === 'OPEN'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-700'
+                          }`}
+                        >
+                          {adj.status === 'OPEN' ? 'Aktif' : 'Selesai'}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            adj.adjustment_type === 'SURPLUS'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {adj.adjustment_type}
+                        </span>
+                        <span className="font-bold text-slate-900">{adj.remark}</span>
+                      </div>
+                      <div className="text-slate-500">
+                        {formatDateID(adj.adjustment_date)} • oleh {adj.employee_name} • Awal:{' '}
+                        {adj.adjustment_type === 'SURPLUS' ? '+' : '-'}
+                        {formatIDR(adj.amount)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 text-right tabular-nums">
+                      <div
+                        className={`text-sm font-extrabold ${
+                          adj.status === 'RESOLVED'
+                            ? 'text-slate-500'
+                            : adj.adjustment_type === 'SURPLUS'
+                              ? 'text-emerald-700'
+                              : 'text-red-600'
+                        }`}
+                      >
+                        {adj.status === 'OPEN'
+                          ? `Sisa ${adj.adjustment_type === 'SURPLUS' ? '+' : '-'}${formatIDR(adj.remaining)}`
+                          : 'Rp0 (Lunas)'}
+                      </div>
+                      {adj.status === 'OPEN' && elimTargetId !== adj.id && (
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          onClick={() => {
+                            setElimTargetId(adj.id);
+                            setElimMode('ADMIN');
+                            setElimAmount(adj.remaining);
+                            setElimNotes('');
+                            setElimPassword('');
+                            setShowElimPassword(false);
+                            setElimError(null);
+                          }}
+                          className="rounded-lg bg-[#102A56] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1e3a8a] disabled:opacity-50"
+                        >
+                          Eliminasi
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {elimTargetId === adj.id && (
+                    <div className="space-y-2.5 rounded-xl border border-slate-300 bg-white p-3.5">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#102A56]">
+                        <ShieldCheck className="h-4 w-4 text-blue-600" />
+                        Konfirmasi Eliminasi Super Admin
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label
+                          className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-[11px] ${
+                            elimMode === 'ADMIN'
+                              ? 'border-blue-600 bg-blue-50/70'
+                              : 'border-slate-200 bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={`elim-mode-${adj.id}`}
+                            checked={elimMode === 'ADMIN'}
+                            onChange={() => setElimMode('ADMIN')}
+                            className="mt-0.5"
+                          />
+                          <span>
+                            <strong className="block text-slate-900">Eliminasi Administratif</strong>
+                            <span className="text-slate-500">Tutup selisih tanpa ubah saldo shift</span>
+                          </span>
+                        </label>
+                        <label
+                          className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-[11px] ${
+                            elimMode === 'BALANCE'
+                              ? 'border-blue-600 bg-blue-50/70'
+                              : 'border-slate-200 bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={`elim-mode-${adj.id}`}
+                            checked={elimMode === 'BALANCE'}
+                            onChange={() => setElimMode('BALANCE')}
+                            className="mt-0.5"
+                          />
+                          <span>
+                            <strong className="block text-slate-900">Sesuaikan Saldo Shift</strong>
+                            <span className="text-slate-500">Dana ditarik / disetor ke laci shift</span>
+                          </span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
+                        <div>
+                          <CurrencyInput
+                            label="Nominal"
+                            value={elimAmount}
+                            onChange={setElimAmount}
+                          />
+                        </div>
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <label className="block text-sm font-semibold text-[#102A56]">
+                            Catatan Super Admin <span className="text-[#DC2626]">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={elimNotes}
+                            onChange={(e) => setElimNotes(e.target.value)}
+                            placeholder="Contoh: Dana sudah kembali ke saldo real, tutup administratif"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                        <div className="space-y-1.5">
+                          <label className="block text-sm font-semibold text-[#102A56]">
+                            Password Super Admin <span className="text-[#DC2626]">*</span>
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showElimPassword ? 'text' : 'password'}
+                              value={elimPassword}
+                              onChange={(e) => setElimPassword(e.target.value)}
+                              placeholder="Masukkan password akun Super Admin..."
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowElimPassword((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                              aria-label={showElimPassword ? 'Sembunyikan password' : 'Lihat password'}
+                            >
+                              {showElimPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={elimSubmitting}
+                            onClick={() => {
+                              setElimTargetId(null);
+                              setElimError(null);
+                              setElimPassword('');
+                            }}
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={elimSubmitting}
+                            onClick={async () => {
+                              if (!elimNotes.trim()) {
+                                setElimError('Catatan Super Admin wajib diisi.');
+                                return;
+                              }
+                              if (!elimPassword) {
+                                setElimError('Password Super Admin wajib diisi.');
+                                return;
+                              }
+                              if (elimAmount <= 0 || elimAmount > adj.remaining) {
+                                setElimError(`Nominal harus antara Rp1 dan ${formatIDR(adj.remaining)}.`);
+                                return;
+                              }
+                              setElimSubmitting(true);
+                              setElimError(null);
+                              const { error: rpcErr } = await supabase.rpc('rpc_admin_eliminate_cash_adjustment', {
+                                p_adjustment_id: adj.id,
+                                p_mode: elimMode,
+                                p_settled_amount: elimAmount,
+                                p_notes: elimNotes.trim(),
+                                p_password: elimPassword,
+                              });
+                              setElimSubmitting(false);
+                              if (rpcErr) {
+                                setElimError(rpcErr.message);
+                                return;
+                              }
+                              setElimTargetId(null);
+                              setElimPassword('');
+                              setElimNotes('');
+                              setFeedback({
+                                type: 'success',
+                                msg: `Item ${adj.adjustment_type} (${formatIDR(elimAmount)}) di ${adj.branch_name} berhasil dieliminasi.`,
+                              });
+                              await loadAdjustments();
+                            }}
+                            className="rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                          >
+                            {elimSubmitting ? 'Memproses...' : 'Konfirmasi Eliminasi'}
+                          </button>
+                        </div>
+                      </div>
+                      {elimError && (
+                        <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                          {elimError}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {adj.status === 'RESOLVED' && adj.resolution_notes && (
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
+                      <span className="font-semibold text-slate-800">Penyelesaian:</span> {adj.resolution_notes}
+                      {adj.resolved_at && (
+                        <span className="ml-2 text-[10px] text-slate-400">
+                          • {formatDateTimeID(adj.resolved_at)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Database & Performance Monitoring */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
