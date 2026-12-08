@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react';
+import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { supabase } from '../../lib/supabase';
 import { useOnline } from '../../contexts/OnlineContext';
-import { formatDateID, formatDateTimeID, formatIDR, formatNumber } from '../../lib/format';
+import { formatDateID, formatDateTimeID, formatIDR, formatNumber, getMonthDateRange, jakartaCurrentMonth } from '../../lib/format';
 import type { Branch, FeeClassification, FeeSource } from '../../types/database';
 
 interface DbMonitoringStats {
@@ -38,9 +38,13 @@ export function AdminSettingsPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   // Surplus / Minus Elimination (Super Admin)
+  const ADJ_PAGE_SIZE = 10;
   const [adjPanelOpen, setAdjPanelOpen] = useState(false);
+  const [adjMonth, setAdjMonth] = useState(jakartaCurrentMonth());
   const [adjBranchFilter, setAdjBranchFilter] = useState('ALL');
   const [adjStatusFilter, setAdjStatusFilter] = useState<'OPEN' | 'ALL'>('OPEN');
+  const [adjPage, setAdjPage] = useState(0);
+  const [adjTotal, setAdjTotal] = useState(0);
   const [adjLoading, setAdjLoading] = useState(false);
   const [adjRows, setAdjRows] = useState<
     Array<{
@@ -89,13 +93,19 @@ export function AdminSettingsPage() {
 
   const loadAdjustments = useCallback(async () => {
     setAdjLoading(true);
+    const { startDate, endDate } = getMonthDateRange(adjMonth);
+    const from = adjPage * ADJ_PAGE_SIZE;
+    const to = from + ADJ_PAGE_SIZE - 1;
     let q = supabase
       .from('cash_adjustments')
       .select(
-        'id, branch_id, adjustment_date, adjustment_type, status, amount, settled_amount, remark, resolution_notes, resolved_at, branch:branches(code, name), employee:user_profiles!cash_adjustments_employee_id_fkey(full_name)'
+        'id, branch_id, adjustment_date, adjustment_type, status, amount, settled_amount, remark, resolution_notes, resolved_at, branch:branches(code, name), employee:user_profiles!cash_adjustments_employee_id_fkey(full_name)',
+        { count: 'exact' }
       )
+      .gte('adjustment_date', startDate)
+      .lte('adjustment_date', endDate)
       .order('created_at', { ascending: false })
-      .limit(50);
+      .range(from, to);
 
     if (adjBranchFilter !== 'ALL') {
       q = q.eq('branch_id', adjBranchFilter);
@@ -104,7 +114,7 @@ export function AdminSettingsPage() {
       q = q.eq('status', 'OPEN');
     }
 
-    const { data } = await q;
+    const { data, count } = await q;
     const mapped = (
       (data as unknown as Array<{
         id: string;
@@ -140,8 +150,9 @@ export function AdminSettingsPage() {
       };
     });
     setAdjRows(mapped);
+    setAdjTotal(count ?? 0);
     setAdjLoading(false);
-  }, [adjBranchFilter, adjStatusFilter]);
+  }, [adjMonth, adjPage, adjBranchFilter, adjStatusFilter]);
 
   useEffect(() => {
     loadData();
@@ -265,9 +276,21 @@ export function AdminSettingsPage() {
                   Tindakan khusus Super Admin (wajib verifikasi password) untuk menutup selisih antar-shift secara administratif atau menyesuaikan saldo shift.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="month"
+                    value={adjMonth}
+                    onChange={(e) => {
+                      setAdjMonth(e.target.value || jakartaCurrentMonth());
+                      setAdjPage(0);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                  />
                   <select
                     value={adjBranchFilter}
-                    onChange={(e) => setAdjBranchFilter(e.target.value)}
+                    onChange={(e) => {
+                      setAdjBranchFilter(e.target.value);
+                      setAdjPage(0);
+                    }}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                   >
                     <option value="ALL">Semua Cabang</option>
@@ -279,7 +302,10 @@ export function AdminSettingsPage() {
                   </select>
                   <select
                     value={adjStatusFilter}
-                    onChange={(e) => setAdjStatusFilter(e.target.value as 'OPEN' | 'ALL')}
+                    onChange={(e) => {
+                      setAdjStatusFilter(e.target.value as 'OPEN' | 'ALL');
+                      setAdjPage(0);
+                    }}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                   >
                     <option value="OPEN">Aktif Saja</option>
@@ -547,6 +573,38 @@ export function AdminSettingsPage() {
               ))}
             </div>
           )}
+
+              {adjTotal > ADJ_PAGE_SIZE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600">
+                  <span>
+                    Menampilkan {adjPage * ADJ_PAGE_SIZE + 1}–
+                    {Math.min((adjPage + 1) * ADJ_PAGE_SIZE, adjTotal)} dari {adjTotal} data
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={adjPage === 0 || adjLoading}
+                      onClick={() => setAdjPage((p) => Math.max(0, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
+                    </button>
+                    <span className="px-2 font-bold tabular-nums">
+                      Hal {adjPage + 1} / {Math.max(1, Math.ceil(adjTotal / ADJ_PAGE_SIZE))}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={(adjPage + 1) * ADJ_PAGE_SIZE >= adjTotal || adjLoading}
+                      onClick={() => setAdjPage((p) => p + 1)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
