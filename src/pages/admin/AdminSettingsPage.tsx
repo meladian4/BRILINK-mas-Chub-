@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff } from 'lucide-react';
+import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -38,6 +38,7 @@ export function AdminSettingsPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   // Surplus / Minus Elimination (Super Admin)
+  const [adjPanelOpen, setAdjPanelOpen] = useState(false);
   const [adjBranchFilter, setAdjBranchFilter] = useState('ALL');
   const [adjStatusFilter, setAdjStatusFilter] = useState<'OPEN' | 'ALL'>('OPEN');
   const [adjLoading, setAdjLoading] = useState(false);
@@ -217,42 +218,76 @@ export function AdminSettingsPage() {
           <AlertBanner type={feedback.type} message={feedback.msg} onDismiss={() => setFeedback(null)} />
         )}
 
-        {/* Super Admin Surplus / Minus Elimination */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <ShieldCheck className="h-5 w-5 text-blue-600" />
+        {/* Super Admin Surplus / Minus Elimination (Collapsible) */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <button
+            type="button"
+            onClick={() => setAdjPanelOpen((v) => !v)}
+            className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ShieldCheck className="h-5 w-5 shrink-0 text-blue-600" />
+              <span className="text-base font-bold text-slate-900">
                 Koreksi &amp; Eliminasi Surplus / Minus
-              </h2>
-              <p className="text-xs text-slate-500">
-                Tindakan khusus Super Admin (wajib verifikasi password) untuk menutup selisih antar-shift secara administratif atau menyesuaikan saldo shift.
-              </p>
+              </span>
+              {(() => {
+                const activeCount = adjRows.filter((r) => r.status === 'OPEN').length;
+                return (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      activeCount > 0
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {activeCount} Aktif
+                  </span>
+                );
+              })()}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={adjBranchFilter}
-                onChange={(e) => setAdjBranchFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-              >
-                <option value="ALL">Semua Cabang</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.code} — {b.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={adjStatusFilter}
-                onChange={(e) => setAdjStatusFilter(e.target.value as 'OPEN' | 'ALL')}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-              >
-                <option value="OPEN">Aktif Saja</option>
-                <option value="ALL">Semua (Aktif &amp; Selesai)</option>
-              </select>
-              <button
-                type="button"
-                onClick={loadAdjustments}
+            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+              {adjPanelOpen ? (
+                <>
+                  Tutup Panel <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Buka Panel <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </span>
+          </button>
+
+          {adjPanelOpen && (
+            <div className="space-y-4 border-t border-slate-200 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  Tindakan khusus Super Admin (wajib verifikasi password) untuk menutup selisih antar-shift secara administratif atau menyesuaikan saldo shift.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={adjBranchFilter}
+                    onChange={(e) => setAdjBranchFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <option value="ALL">Semua Cabang</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} — {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={adjStatusFilter}
+                    onChange={(e) => setAdjStatusFilter(e.target.value as 'OPEN' | 'ALL')}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <option value="OPEN">Aktif Saja</option>
+                    <option value="ALL">Semua (Aktif &amp; Selesai)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadAdjustments}
                 disabled={adjLoading}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
@@ -510,6 +545,8 @@ export function AdminSettingsPage() {
                   )}
                 </div>
               ))}
+            </div>
+          )}
             </div>
           )}
         </div>
