@@ -43,7 +43,7 @@ export function ExpensesPage() {
     const { startDate, endDate } = getMonthDateRange(selectedMonth);
     const { data } = await supabase
       .from('expenses')
-      .select('*, category:expense_categories(name), employee:user_profiles(full_name)')
+      .select('*, category:expense_categories(name), employee:user_profiles(full_name), shift:shifts(status)')
       .eq('branch_id', profile.branch_id)
       .gte('expense_date', startDate)
       .lte('expense_date', endDate)
@@ -238,7 +238,10 @@ export function ExpensesPage() {
             <p className="py-4 text-center text-sm text-slate-500">Belum ada pengeluaran pada bulan ini.</p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {expenses.map((exp) => (
+              {expenses.map((exp) => {
+                const shiftStatus = (exp as Expense & { shift?: { status?: string } | null }).shift?.status;
+                const canDelete = shiftStatus === 'OPEN';
+                return (
                 <div key={exp.id} className="flex items-start justify-between gap-3 py-3 text-sm">
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-900">{exp.description}</div>
@@ -248,21 +251,31 @@ export function ExpensesPage() {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1.5">
                     <div className="font-bold tabular-nums text-rose-700">{formatIDR(exp.amount)}</div>
-                    <button
-                      type="button"
-                      disabled={!isOnline}
-                      onClick={() => {
-                        setDeleteTarget(exp);
-                        setDeleteReason('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      Hapus
-                    </button>
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={() => {
+                          setDeleteTarget(exp);
+                          setDeleteReason('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Hapus
+                      </button>
+                    ) : (
+                      <span
+                        title="Pengeluaran dari shift yang sudah ditutup hanya dapat dihapus oleh Super Admin"
+                        className="rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500"
+                      >
+                        Shift ditutup
+                      </span>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
