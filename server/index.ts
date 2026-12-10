@@ -45,12 +45,12 @@ const ALLOWED_TABLES = new Set([
 const ALLOWED_RPCS = new Set([
   'rpc_log_auth_event', 'rpc_create_brilink_transaction', 'rpc_edit_brilink_transaction', 'rpc_reverse_brilink_transaction',
   'rpc_open_shift', 'rpc_get_shift_reconciliation', 'rpc_close_shift', 'rpc_confirm_handover',
-  'rpc_create_expense', 'rpc_delete_expense', 'rpc_create_fee_record', 'rpc_create_product', 'rpc_deactivate_products',
+  'rpc_create_expense', 'rpc_delete_expense', 'rpc_admin_delete_expense', 'rpc_create_fee_record', 'rpc_create_product', 'rpc_deactivate_products',
   'rpc_record_inventory_purchase', 'rpc_reverse_inventory_purchase', 'rpc_record_stock_adjustment', 'rpc_set_product_price',
   'rpc_create_sale', 'rpc_reverse_sale', 'rpc_adjust_store_drawer', 'rpc_deposit_store_drawer',
   'rpc_topup_digital_wallet', 'rpc_create_digital_sale', 'rpc_edit_digital_sale', 'rpc_reverse_digital_sale',
   'rpc_toggle_user_active', 'rpc_get_financial_summary',
-  'rpc_get_db_monitoring_stats', 'rpc_create_cash_adjustment', 'rpc_resolve_cash_adjustment',
+  'rpc_get_db_monitoring_stats', 'rpc_create_cash_adjustment', 'rpc_resolve_cash_adjustment', 'rpc_admin_eliminate_cash_adjustment',
   'rpc_get_branch_monthly_fee_by_account',
 ]);
 
