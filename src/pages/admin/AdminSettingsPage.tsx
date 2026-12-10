@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Activity, Database, RefreshCw, Building2, Plus, ShieldCheck, Eye, EyeOff, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Receipt, Trash2 } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { AlertBanner } from '../../components/AlertBanner';
 import { CurrencyInput } from '../../components/CurrencyInput';
@@ -72,6 +72,35 @@ export function AdminSettingsPage() {
   const [showElimPassword, setShowElimPassword] = useState(false);
   const [elimSubmitting, setElimSubmitting] = useState(false);
   const [elimError, setElimError] = useState<string | null>(null);
+
+  // Operational Expense Deletion (Super Admin)
+  const EXP_PAGE_SIZE = 10;
+  const [expPanelOpen, setExpPanelOpen] = useState(false);
+  const [expMonth, setExpMonth] = useState(jakartaCurrentMonth());
+  const [expBranchFilter, setExpBranchFilter] = useState('ALL');
+  const [expPage, setExpPage] = useState(0);
+  const [expTotal, setExpTotal] = useState(0);
+  const [expLoading, setExpLoading] = useState(false);
+  const [expRows, setExpRows] = useState<
+    Array<{
+      id: string;
+      branch_id: string;
+      branch_code: string;
+      branch_name: string;
+      expense_date: string;
+      description: string;
+      amount: number;
+      category_name: string;
+      employee_name: string;
+      shift_status: string;
+    }>
+  >([]);
+  const [expDeleteTargetId, setExpDeleteTargetId] = useState<string | null>(null);
+  const [expDeleteReason, setExpDeleteReason] = useState('');
+  const [expDeletePassword, setExpDeletePassword] = useState('');
+  const [showExpPassword, setShowExpPassword] = useState(false);
+  const [expDeleting, setExpDeleting] = useState(false);
+  const [expDeleteError, setExpDeleteError] = useState<string | null>(null);
 
   const loadMonitoring = useCallback(async () => {
     setLoadingStats(true);
@@ -162,6 +191,61 @@ export function AdminSettingsPage() {
   useEffect(() => {
     loadAdjustments();
   }, [loadAdjustments]);
+
+  const loadExpenses = useCallback(async () => {
+    setExpLoading(true);
+    const { startDate, endDate } = getMonthDateRange(expMonth);
+    const from = expPage * EXP_PAGE_SIZE;
+    const to = from + EXP_PAGE_SIZE - 1;
+    let q = supabase
+      .from('expenses')
+      .select(
+        'id, branch_id, expense_date, description, amount, branch:branches(code, name), category:expense_categories(name), employee:user_profiles(full_name), shift:shifts(status)',
+        { count: 'exact' }
+      )
+      .gte('expense_date', startDate)
+      .lte('expense_date', endDate)
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .range(from, to);
+
+    if (expBranchFilter !== 'ALL') {
+      q = q.eq('branch_id', expBranchFilter);
+    }
+
+    const { data, count } = await q;
+    const mapped = (
+      (data as unknown as Array<{
+        id: string;
+        branch_id: string;
+        expense_date: string;
+        description: string;
+        amount: number;
+        branch?: { code: string; name: string } | null;
+        category?: { name: string } | null;
+        employee?: { full_name: string } | null;
+        shift?: { status: string } | null;
+      }>) || []
+    ).map((row) => ({
+      id: row.id,
+      branch_id: row.branch_id,
+      branch_code: row.branch?.code || '-',
+      branch_name: row.branch?.name || 'Cabang',
+      expense_date: row.expense_date,
+      description: row.description,
+      amount: Number(row.amount || 0),
+      category_name: row.category?.name || 'Operasional',
+      employee_name: row.employee?.full_name || 'Admin',
+      shift_status: row.shift?.status || '-',
+    }));
+    setExpRows(mapped);
+    setExpTotal(count ?? 0);
+    setExpLoading(false);
+  }, [expMonth, expPage, expBranchFilter]);
+
+  useEffect(() => {
+    loadExpenses();
+  }, [loadExpenses]);
 
   const updateFeeClassification = async (id: string, cls: FeeClassification) => {
     if (!isOnline) return;
@@ -597,6 +681,272 @@ export function AdminSettingsPage() {
                       type="button"
                       disabled={(adjPage + 1) * ADJ_PAGE_SIZE >= adjTotal || adjLoading}
                       onClick={() => setAdjPage((p) => p + 1)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Super Admin Operational Expense Deletion (Collapsible) */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <button
+            type="button"
+            onClick={() => setExpPanelOpen((v) => !v)}
+            className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Receipt className="h-5 w-5 shrink-0 text-rose-600" />
+              <span className="text-base font-bold text-slate-900">
+                Koreksi &amp; Hapus Pengeluaran Operasional
+              </span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
+                {expTotal} Data
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+              {expPanelOpen ? (
+                <>
+                  Tutup Panel <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Buka Panel <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </span>
+          </button>
+
+          {expPanelOpen && (
+            <div className="space-y-4 border-t border-slate-200 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  Hapus pengeluaran yang salah input (termasuk dari shift yang sudah ditutup) dengan verifikasi password Super Admin.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="month"
+                    value={expMonth}
+                    onChange={(e) => {
+                      setExpMonth(e.target.value || jakartaCurrentMonth());
+                      setExpPage(0);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                  />
+                  <select
+                    value={expBranchFilter}
+                    onChange={(e) => {
+                      setExpBranchFilter(e.target.value);
+                      setExpPage(0);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <option value="ALL">Semua Cabang</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} — {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadExpenses}
+                    disabled={expLoading}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${expLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {expRows.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center text-xs text-slate-500">
+                  {expLoading ? 'Memuat data pengeluaran...' : 'Tidak ada pengeluaran pada bulan ini.'}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
+                  {expRows.map((exp) => (
+                    <div key={exp.id} className="space-y-2.5 px-4 py-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                              {exp.branch_code} • {exp.branch_name}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                exp.shift_status === 'OPEN'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {exp.shift_status === 'OPEN' ? 'Shift Aktif' : 'Shift Ditutup'}
+                            </span>
+                            <span className="font-bold text-slate-900">{exp.description}</span>
+                          </div>
+                          <div className="text-slate-500">
+                            {formatDateID(exp.expense_date)} • {exp.category_name} • oleh {exp.employee_name}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 text-right tabular-nums">
+                          <div className="text-sm font-extrabold text-rose-700">
+                            -{formatIDR(exp.amount)}
+                          </div>
+                          {expDeleteTargetId !== exp.id && (
+                            <button
+                              type="button"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                setExpDeleteTargetId(exp.id);
+                                setExpDeleteReason('');
+                                setExpDeletePassword('');
+                                setShowExpPassword(false);
+                                setExpDeleteError(null);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Hapus
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {expDeleteTargetId === exp.id && (
+                        <div className="space-y-2.5 rounded-xl border border-red-200 bg-white p-3.5">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-red-700">
+                            <Trash2 className="h-4 w-4" />
+                            Konfirmasi Hapus Pengeluaran (Super Admin)
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="block text-sm font-semibold text-[#102A56]">
+                              Alasan Hapus <span className="text-[#DC2626]">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={expDeleteReason}
+                              onChange={(e) => setExpDeleteReason(e.target.value)}
+                              placeholder="Contoh: Salah input pengeluaran, seharusnya tarik tunai / mutasi modal"
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-red-500 focus:outline-none"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                            <div className="space-y-1.5">
+                              <label className="block text-sm font-semibold text-[#102A56]">
+                                Password Super Admin <span className="text-[#DC2626]">*</span>
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showExpPassword ? 'text' : 'password'}
+                                  value={expDeletePassword}
+                                  onChange={(e) => setExpDeletePassword(e.target.value)}
+                                  placeholder="Masukkan password akun Super Admin..."
+                                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm text-slate-800 focus:border-red-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowExpPassword((v) => !v)}
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                  aria-label={showExpPassword ? 'Sembunyikan password' : 'Lihat password'}
+                                >
+                                  {showExpPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={expDeleting}
+                                onClick={() => {
+                                  setExpDeleteTargetId(null);
+                                  setExpDeleteError(null);
+                                  setExpDeletePassword('');
+                                }}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={expDeleting}
+                                onClick={async () => {
+                                  if (!expDeleteReason.trim()) {
+                                    setExpDeleteError('Alasan penghapusan wajib diisi.');
+                                    return;
+                                  }
+                                  if (!expDeletePassword) {
+                                    setExpDeleteError('Password Super Admin wajib diisi.');
+                                    return;
+                                  }
+                                  setExpDeleting(true);
+                                  setExpDeleteError(null);
+                                  const { error: rpcErr } = await supabase.rpc('rpc_admin_delete_expense', {
+                                    p_expense_id: exp.id,
+                                    p_reason: expDeleteReason.trim(),
+                                    p_password: expDeletePassword,
+                                  });
+                                  setExpDeleting(false);
+                                  if (rpcErr) {
+                                    setExpDeleteError(rpcErr.message);
+                                    return;
+                                  }
+                                  setExpDeleteTargetId(null);
+                                  setExpDeleteReason('');
+                                  setExpDeletePassword('');
+                                  setFeedback({
+                                    type: 'success',
+                                    msg: `Pengeluaran "${exp.description}" (${formatIDR(exp.amount)}) di ${exp.branch_name} berhasil dihapus.`,
+                                  });
+                                  await loadExpenses();
+                                }}
+                                className="rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                              >
+                                {expDeleting ? 'Menghapus...' : 'Konfirmasi Hapus'}
+                              </button>
+                            </div>
+                          </div>
+                          {expDeleteError && (
+                            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                              {expDeleteError}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {expTotal > EXP_PAGE_SIZE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600">
+                  <span>
+                    Menampilkan {expPage * EXP_PAGE_SIZE + 1}–
+                    {Math.min((expPage + 1) * EXP_PAGE_SIZE, expTotal)} dari {expTotal} data
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={expPage === 0 || expLoading}
+                      onClick={() => setExpPage((p) => Math.max(0, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
+                    </button>
+                    <span className="px-2 font-bold tabular-nums">
+                      Hal {expPage + 1} / {Math.max(1, Math.ceil(expTotal / EXP_PAGE_SIZE))}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={(expPage + 1) * EXP_PAGE_SIZE >= expTotal || expLoading}
+                      onClick={() => setExpPage((p) => p + 1)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                     >
                       Next
