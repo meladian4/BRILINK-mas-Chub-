@@ -870,6 +870,7 @@ export function AdminDashboardPage() {
                 <tr>
                   <th className="px-5 py-3.5 font-bold">Cabang</th>
                   <th className="px-3 py-3.5 text-right font-bold">Trx BRILink</th>
+                  <th className="px-3 py-3.5 text-right font-bold text-[#16A34A]">Trx Toko</th>
                   <th className="px-3 py-3.5 text-right font-bold">Fee BRILink</th>
                   <th className="px-3 py-3.5 text-right font-bold">Biaya Ops</th>
                   <th className="px-3 py-3.5 text-right font-bold">Laba BRILink</th>
@@ -899,6 +900,9 @@ export function AdminDashboardPage() {
                     </td>
                     <td className="px-3 py-3.5 text-right text-sm font-bold tabular-nums text-[#102A56]">
                       {formatNumber(b.brilink_tx_count)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right text-sm font-extrabold tabular-nums text-[#16A34A]">
+                      {formatNumber(storeTxCountByBranch[b.branch_id] || 0)}
                     </td>
                     <td className="px-3 py-3.5 text-right text-sm font-bold tabular-nums text-[#2563EB]">
                       {formatIDR(b.brilink_net_fee + b.fee_sources_operating)}
