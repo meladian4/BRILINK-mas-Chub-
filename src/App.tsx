@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { OnlineProvider } from './contexts/OnlineContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { MaintenanceBanner } from './components/MaintenanceBanner';
 import { LoginPage } from './pages/LoginPage';
 
 // Employee Pages
@@ -73,6 +74,7 @@ export default function App() {
   return (
     <OnlineProvider>
       <AuthProvider>
+        <MaintenanceBanner />
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RootRedirect />} />

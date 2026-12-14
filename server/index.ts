@@ -2,6 +2,8 @@ import express from 'express';
 import { Pool, type PoolClient } from 'pg';
 import jwt from 'jsonwebtoken';
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 const PORT = Number(process.env.API_PORT || 4000);
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -28,6 +30,36 @@ bus.setMaxListeners(100);
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+const MAINTENANCE_FLAG_PATH = path.resolve(process.cwd(), '.maintenance');
+const MAINTENANCE_MESSAGE =
+  'Server sedang dalam pemeliharaan (maintenance). Mohon tunggu beberapa saat dan coba lagi.';
+
+function isMaintenanceActive(): boolean {
+  return process.env.MAINTENANCE_MODE === '1' || existsSync(MAINTENANCE_FLAG_PATH);
+}
+
+app.get('/api/maintenance', (_req, res) => {
+  res.json({
+    maintenance: isMaintenanceActive(),
+    message: MAINTENANCE_MESSAGE,
+  });
+});
+
+app.use((req, res, next) => {
+  if (
+    isMaintenanceActive() &&
+    req.path !== '/api/health' &&
+    req.path !== '/api/maintenance'
+  ) {
+    return res.status(503).json({
+      maintenance: true,
+      data: null,
+      error: { message: MAINTENANCE_MESSAGE },
+    });
+  }
+  return next();
+});
 
 // Allowed tables & RPCs (strict allowlist prevents SQL injection)
 const ALLOWED_TABLES = new Set([
