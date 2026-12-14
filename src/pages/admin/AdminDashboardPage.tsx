@@ -44,6 +44,7 @@ export function AdminDashboardPage() {
   const [branchesList, setBranchesList] = useState<Branch[]>([]);
   const [summary, setSummary] = useState<FinancialSummaryResponse | null>(null);
   const [surplusByBranch, setSurplusByBranch] = useState<Record<string, number>>({});
+  const [storeTxCountByBranch, setStoreTxCountByBranch] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [responseMs, setResponseMs] = useState<number | null>(null);
   const [branchDetailTarget, setBranchDetailTarget] = useState<BranchFinancialSummary | null>(null);
@@ -135,16 +136,32 @@ export function AdminDashboardPage() {
       .eq('status', 'OPEN')
       .gte('adjustment_date', effectiveRange.start)
       .lte('adjustment_date', effectiveRange.end);
+    let salesCountQuery = supabase
+      .from('sales')
+      .select('branch_id')
+      .eq('status', 'SUCCESS')
+      .gte('sale_date', effectiveRange.start)
+      .lte('sale_date', effectiveRange.end);
+    let digitalCountQuery = supabase
+      .from('digital_sales')
+      .select('branch_id')
+      .eq('status', 'SUCCESS')
+      .gte('sale_date', effectiveRange.start)
+      .lte('sale_date', effectiveRange.end);
     if (selectedBranchId !== 'ALL') {
       caQuery = caQuery.eq('branch_id', selectedBranchId);
+      salesCountQuery = salesCountQuery.eq('branch_id', selectedBranchId);
+      digitalCountQuery = digitalCountQuery.eq('branch_id', selectedBranchId);
     }
-    const [{ data }, { data: caData }] = await Promise.all([
+    const [{ data }, { data: caData }, { data: salesRows }, { data: digitalRows }] = await Promise.all([
       supabase.rpc('rpc_get_financial_summary', {
         p_start_date: effectiveRange.start,
         p_end_date: effectiveRange.end,
         p_branch_id: selectedBranchId === 'ALL' ? null : selectedBranchId,
       }),
       caQuery,
+      salesCountQuery,
+      digitalCountQuery,
     ]);
     setResponseMs(Math.round(performance.now() - t0));
     if (data) setSummary(data as FinancialSummaryResponse);
@@ -160,6 +177,14 @@ export function AdminDashboardPage() {
       sMap[row.branch_id] = (sMap[row.branch_id] || 0) + signed;
     }
     setSurplusByBranch(sMap);
+    const txCountMap: Record<string, number> = {};
+    for (const row of (salesRows as Array<{ branch_id: string }>) || []) {
+      txCountMap[row.branch_id] = (txCountMap[row.branch_id] || 0) + 1;
+    }
+    for (const row of (digitalRows as Array<{ branch_id: string }>) || []) {
+      txCountMap[row.branch_id] = (txCountMap[row.branch_id] || 0) + 1;
+    }
+    setStoreTxCountByBranch(txCountMap);
     setLoading(false);
   }, [effectiveRange.start, effectiveRange.end, selectedBranchId]);
 
@@ -824,6 +849,12 @@ export function AdminDashboardPage() {
                     >
                       {branchSurplus > 0 ? '+' : ''}
                       {formatIDR(branchSurplus)}
+                    </span>
+                  </div>
+                  <div className="col-span-2 flex items-center justify-between pt-0.5">
+                    <span className="font-semibold text-[#16A34A]">Transaksi Toko</span>
+                    <span className="rounded-full bg-[#16A34A]/10 px-2.5 py-0.5 font-extrabold tabular-nums text-[#16A34A]">
+                      {formatNumber(storeTxCountByBranch[b.branch_id] || 0)} transaksi
                     </span>
                   </div>
                 </div>
