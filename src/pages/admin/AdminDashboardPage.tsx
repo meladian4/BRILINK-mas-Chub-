@@ -792,51 +792,58 @@ export function AdminDashboardPage() {
                 onClick={() => openBranchDetail(b)}
                 className="cursor-pointer space-y-3 p-4 transition active:bg-slate-50"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-extrabold text-[#102A56]">{b.branch_name}</div>
-                    <div className="text-xs text-slate-500">
-                      {b.branch_code} • {formatNumber(b.brilink_tx_count)} transaksi
-                    </div>
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-base font-extrabold text-[#102A56]">{b.branch_name}</div>
                   {b.active_shift_status ? (
                     <StatusBadge status={b.active_shift_status} />
                   ) : (
                     <span className="text-xs text-slate-400">Belum buka</span>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-[#F3F6FA] p-3 text-xs">
-                  <div>
-                    <div className="text-slate-500">Laba BRILink</div>
-                    <div
-                      className={`text-sm font-extrabold tabular-nums ${
-                        b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses >= 0
-                          ? 'text-[#2563EB]'
-                          : 'text-[#DC2626]'
-                      }`}
-                    >
-                      {formatIDR(b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses)}
+                <div className="space-y-2.5 rounded-xl bg-[#F3F6FA] p-3 text-xs">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="text-[11px] text-slate-500">Transaksi BRILink</div>
+                      <div className="mt-0.5 text-sm font-extrabold tabular-nums text-[#102A56]">
+                        {formatNumber(b.brilink_tx_count)} trx
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Laba BRILink</div>
+                      <div
+                        className={`mt-0.5 text-sm font-extrabold tabular-nums ${
+                          b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses >= 0
+                            ? 'text-[#2563EB]'
+                            : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {formatIDR(b.brilink_net_fee + b.fee_sources_operating - b.operational_expenses)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Sales Volume</div>
+                      <div className="mt-0.5 text-sm font-extrabold tabular-nums text-[#102A56]">
+                        {formatIDR(b.brilink_nominal)}
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500">Laba Toko</div>
-                    <div className="text-sm font-extrabold tabular-nums text-[#16A34A]">
-                      {formatIDR(b.accessories_gross_profit + b.beverage_gross_profit + b.other_gross_profit)}
+
+                  <div className="grid grid-cols-2 gap-2.5 border-t border-slate-200/80 pt-2">
+                    <div>
+                      <div className="text-[11px] text-slate-500">Saldo Terakhir</div>
+                      <div className="mt-0.5 text-sm font-bold tabular-nums text-[#102A56]">
+                        {formatIDR(b.latest_total_balance)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Biaya Operasional</div>
+                      <div className="mt-0.5 text-sm font-bold tabular-nums text-[#DC2626]">
+                        {formatIDR(b.operational_expenses)}
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500">Saldo Terakhir</div>
-                    <div className="font-bold tabular-nums text-[#102A56]">
-                      {formatIDR(b.latest_total_balance)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Biaya Operasional</div>
-                    <div className="font-bold tabular-nums text-[#DC2626]">
-                      {formatIDR(b.operational_expenses)}
-                    </div>
-                  </div>
-                  <div className="col-span-2 flex items-center justify-between border-t border-slate-200/80 pt-2">
+
+                  <div className="flex items-center justify-between border-t border-slate-200/80 pt-2">
                     <span className="text-slate-500">Surplus / Minus</span>
                     <span
                       className={`font-extrabold tabular-nums ${
@@ -851,11 +858,20 @@ export function AdminDashboardPage() {
                       {formatIDR(branchSurplus)}
                     </span>
                   </div>
-                  <div className="col-span-2 flex items-center justify-between pt-0.5">
-                    <span className="font-semibold text-[#16A34A]">Transaksi Toko</span>
-                    <span className="rounded-full bg-[#16A34A]/10 px-2.5 py-0.5 font-extrabold tabular-nums text-[#16A34A]">
-                      {formatNumber(storeTxCountByBranch[b.branch_id] || 0)} transaksi
-                    </span>
+
+                  <div className="grid grid-cols-2 gap-2.5 border-t border-slate-200/80 pt-2">
+                    <div>
+                      <div className="text-[11px] font-semibold text-[#16A34A]">Transaksi Toko</div>
+                      <div className="mt-0.5 text-sm font-extrabold tabular-nums text-[#16A34A]">
+                        {formatNumber(storeTxCountByBranch[b.branch_id] || 0)} transaksi
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-semibold text-[#16A34A]">Laba Toko</div>
+                      <div className="mt-0.5 text-sm font-extrabold tabular-nums text-[#16A34A]">
+                        {formatIDR(b.accessories_gross_profit + b.beverage_gross_profit + b.other_gross_profit)}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -870,6 +886,7 @@ export function AdminDashboardPage() {
                 <tr>
                   <th className="px-5 py-3.5 font-bold">Cabang</th>
                   <th className="px-3 py-3.5 text-right font-bold">Trx BRILink</th>
+                  <th className="px-3 py-3.5 text-right font-bold">Sales Volume</th>
                   <th className="px-3 py-3.5 text-right font-bold text-[#16A34A]">Trx Toko</th>
                   <th className="px-3 py-3.5 text-right font-bold">Fee BRILink</th>
                   <th className="px-3 py-3.5 text-right font-bold">Biaya Ops</th>
@@ -900,6 +917,9 @@ export function AdminDashboardPage() {
                     </td>
                     <td className="px-3 py-3.5 text-right text-sm font-bold tabular-nums text-[#102A56]">
                       {formatNumber(b.brilink_tx_count)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right text-sm font-bold tabular-nums text-[#102A56]">
+                      {formatIDR(b.brilink_nominal)}
                     </td>
                     <td className="px-3 py-3.5 text-right text-sm font-extrabold tabular-nums text-[#16A34A]">
                       {formatNumber(storeTxCountByBranch[b.branch_id] || 0)}
