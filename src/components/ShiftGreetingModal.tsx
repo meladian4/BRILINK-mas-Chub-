@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { formatIDR, formatNumber, jakartaTodayISO } from '../lib/format';
+import { formatIDR, jakartaTodayISO } from '../lib/format';
 
 export interface ShiftGreetingData {
   mode: 'OPEN' | 'CLOSE';
@@ -258,7 +258,7 @@ export function ShiftGreetingModal({
           </p>
         </div>
 
-        {isOpen ? (
+        {isOpen && (
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F3F6FA] p-3 text-xs">
             <div>
               <div className="text-[11px] text-slate-500">Jam Buka</div>
@@ -270,21 +270,6 @@ export function ShiftGreetingModal({
               <div className="text-[11px] text-slate-500">Modal Awal</div>
               <div className="mt-0.5 font-extrabold tabular-nums text-[#2563EB]">
                 {formatIDR(data.openingBalance || 0)}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F3F6FA] p-3 text-xs">
-            <div>
-              <div className="text-[11px] text-slate-500">Transaksi BRILink</div>
-              <div className="mt-0.5 font-extrabold tabular-nums text-[#102A56]">
-                {formatNumber(data.txCount || 0)} trx
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-slate-500">Fee Bersih Shift</div>
-              <div className="mt-0.5 font-extrabold tabular-nums text-[#16A34A]">
-                +{formatIDR(data.netFee || 0)}
               </div>
             </div>
           </div>
