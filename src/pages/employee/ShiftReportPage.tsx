@@ -14,6 +14,7 @@ import {
 } from '../../components/DateRangeFilter';
 import { useShiftGate } from '../../hooks/useShiftGate';
 import { OptionalAppBalancesInput } from '../../components/OptionalAppBalancesInput';
+import { ShiftGreetingModal, type ShiftGreetingData } from '../../components/ShiftGreetingModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOnline } from '../../contexts/OnlineContext';
@@ -82,6 +83,7 @@ export function ShiftReportPage() {
   const [exportingTxPdf, setExportingTxPdf] = useState(false);
   const [printedTxPdf, setPrintedTxPdf] = useState(false);
   const [printedShiftPdf, setPrintedShiftPdf] = useState(false);
+  const [greetingModal, setGreetingModal] = useState<ShiftGreetingData | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   useEffect(() => {
@@ -802,6 +804,18 @@ export function ShiftReportPage() {
       setFeedback({ type: 'error', msg: error.message });
     } else {
       setFeedback({ type: 'success', msg: 'Shift berhasil dibuka dan saldo awal tercatat.' });
+      setGreetingModal({
+        mode: 'OPEN',
+        employeeName: profile?.full_name || 'Admin',
+        branchName: profile?.branch?.name || 'Outlet BRILink',
+        shiftLabel: shiftType === 'MORNING' ? 'Shift Pagi' : 'Shift Siang',
+        openingBalance: openTotal.totalBalance,
+        openedTimeLabel: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Jakarta',
+        }) + ' WIB',
+      });
       setOpenAtm(0);
       setOpenCash(0);
       setOpenApps([]);
@@ -890,6 +904,14 @@ export function ShiftReportPage() {
       setFeedback({
         type: 'success',
         msg: 'Laporan tutup shift berhasil disimpan! Saldo otomatis diteruskan ke layar Serah Terima Shift.',
+      });
+      setGreetingModal({
+        mode: 'CLOSE',
+        employeeName: profile?.full_name || openShift.employee?.full_name || 'Admin',
+        branchName: profile?.branch?.name || 'Outlet BRILink',
+        txCount: recon?.total_brilink_tx_count ?? 0,
+        netFee: recon?.total_brilink_net_fee ?? 0,
+        discrepancy,
       });
       setCloseAtm(0);
       setCloseCash(0);
@@ -1919,6 +1941,7 @@ export function ShiftReportPage() {
           })()
         )}
       </div>
+      <ShiftGreetingModal data={greetingModal} onClose={() => setGreetingModal(null)} />
     </EmployeeLayout>
   );
 }

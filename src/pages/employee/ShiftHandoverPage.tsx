@@ -5,6 +5,7 @@ import { CurrencyInput } from '../../components/CurrencyInput';
 import { AlertBanner } from '../../components/AlertBanner';
 import { StatusBadge } from '../../components/StatusBadge';
 import { OptionalAppBalancesInput } from '../../components/OptionalAppBalancesInput';
+import { ShiftGreetingModal, type ShiftGreetingData } from '../../components/ShiftGreetingModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOnline } from '../../contexts/OnlineContext';
@@ -25,6 +26,7 @@ export function ShiftHandoverPage() {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [greetingModal, setGreetingModal] = useState<ShiftGreetingData | null>(null);
 
   const loadHandovers = useCallback(async () => {
     if (!profile?.branch_id) return;
@@ -92,6 +94,19 @@ export function ShiftHandoverPage() {
       setFeedback({
         type: 'success',
         msg: 'Serah terima shift dikonfirmasi & shift baru otomatis aktif! Anda langsung dapat melakukan transaksi.',
+      });
+      setGreetingModal({
+        mode: 'OPEN',
+        employeeName: profile?.full_name || 'Admin',
+        branchName: profile?.branch?.name || 'Outlet BRILink',
+        shiftLabel: 'Serah Terima Shift',
+        openingBalance: receivedTotal,
+        openedTimeLabel:
+          new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+            timeZone: 'Asia/Jakarta',
+          }) + ' WIB',
       });
       setDiscrepancyReason('');
       setNotes('');
@@ -270,6 +285,7 @@ export function ShiftHandoverPage() {
           ))}
         </div>
       </div>
+      <ShiftGreetingModal data={greetingModal} onClose={() => setGreetingModal(null)} />
     </EmployeeLayout>
   );
 }

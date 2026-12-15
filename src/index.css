@@ -25,6 +25,48 @@
   }
 }
 
+@keyframes shiftCardPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes shiftParticleFall {
+  0% {
+    transform: translateY(-20px) translateX(0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  88% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(105vh) translateX(22px) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+.shift-card-pop {
+  animation: shiftCardPopIn 0.25s ease-out forwards;
+}
+
+.shift-particle {
+  position: absolute;
+  top: -24px;
+  pointer-events: none;
+  user-select: none;
+  animation-name: shiftParticleFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
 /* Fintech Card Standard: Pure White, subtle border, soft navy-tinted shadow */
 .fintech-card {
   background-color: #FFFFFF;
