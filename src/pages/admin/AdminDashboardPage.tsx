@@ -61,6 +61,7 @@ export function AdminDashboardPage() {
     }>
   >([]);
   const [branchFeeBriTotal, setBranchFeeBriTotal] = useState(0);
+  const [branchCashbackBklpkTotal, setBranchCashbackBklpkTotal] = useState(0);
   const [branchOpenAdjustments, setBranchOpenAdjustments] = useState<
     Array<{
       id: string;
@@ -90,6 +91,18 @@ export function AdminDashboardPage() {
       amount: number;
       category_name: string;
       employee_name: string;
+    }>
+  >([]);
+  const [branchStoreSalesRows, setBranchStoreSalesRows] = useState<
+    Array<{
+      id: string;
+      kind: 'FISIK' | 'DIGITAL';
+      sold_at: string;
+      items_summary: string;
+      employee_name: string;
+      omzet: number;
+      laba: number;
+      status: string;
     }>
   >([]);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -193,10 +206,12 @@ export function AdminDashboardPage() {
     setBranchDetailLoading(true);
     setBranchAdminRows([]);
     setBranchFeeBriTotal(0);
+    setBranchCashbackBklpkTotal(0);
     setBranchOpenAdjustments([]);
     setBranchExpenseRows([]);
+    setBranchStoreSalesRows([]);
 
-    const [{ data: txData }, { data: caOpenData }, { data: frData }, { data: expData }] = await Promise.all([
+    const [{ data: txData }, { data: caOpenData }, { data: frData }, { data: expData }, { data: salesData }, { data: digitalData }] = await Promise.all([
       supabase
         .from('brilink_transactions')
         .select('employee_id, nominal, net_fee, status, employee:user_profiles(full_name, username)')
@@ -224,6 +239,22 @@ export function AdminDashboardPage() {
         .lte('expense_date', effectiveRange.end)
         .order('expense_date', { ascending: false })
         .order('created_at', { ascending: false }),
+      supabase
+        .from('sales')
+        .select('id, sold_at, total_amount, total_gross_profit, status, employee:user_profiles(full_name)')
+        .eq('branch_id', b.branch_id)
+        .gte('sale_date', effectiveRange.start)
+        .lte('sale_date', effectiveRange.end)
+        .order('sold_at', { ascending: false })
+        .limit(200),
+      supabase
+        .from('digital_sales')
+        .select('id, sold_at, product_name, selling_price, gross_profit, status, employee:user_profiles(full_name)')
+        .eq('branch_id', b.branch_id)
+        .gte('sale_date', effectiveRange.start)
+        .lte('sale_date', effectiveRange.end)
+        .order('sold_at', { ascending: false })
+        .limit(200),
     ]);
 
     const adminMap = new Map<
@@ -360,10 +391,14 @@ export function AdminDashboardPage() {
     const briSum = ((frData as unknown as Array<{ amount: number; fee_source?: { code: string } | null }>) || [])
       .filter((r) => r.fee_source?.code === 'FEE_BRI')
       .reduce((s, r) => s + Number(r.amount || 0), 0);
+    const cashbackBklpkSum = ((frData as unknown as Array<{ amount: number; fee_source?: { code: string } | null }>) || [])
+      .filter((r) => r.fee_source?.code === 'CASHBACK_BKLPK')
+      .reduce((s, r) => s + Number(r.amount || 0), 0);
 
     setBranchAdminRows(Array.from(adminMap.values()).sort((a, b2) => b2.total_fee - a.total_fee));
     setBranchOpenAdjustments(openAdjList);
     setBranchFeeBriTotal(briSum);
+    setBranchCashbackBklpkTotal(cashbackBklpkSum);
     setBranchExpenseRows(
       ((expData as unknown as Array<{
         id: string;
@@ -380,6 +415,75 @@ export function AdminDashboardPage() {
         category_name: ex.category?.name || 'Operasional',
         employee_name: ex.employee?.full_name || '-',
       }))
+    );
+
+    const baseSales =
+      (salesData as unknown as Array<{
+        id: string;
+        sold_at: string;
+        total_amount: number;
+        total_gross_profit: number;
+        status: string;
+        employee?: { full_name: string } | null;
+      }>) || [];
+    const saleIds = baseSales.map((s) => s.id).filter(Boolean);
+    const itemsBySaleId = new Map<string, string>();
+    if (saleIds.length > 0) {
+      const { data: itemRows } = await supabase
+        .from('sale_items')
+        .select('sale_id, quantity, product:products(name)')
+        .in('sale_id', saleIds);
+      const grouped = new Map<string, string[]>();
+      for (const it of (itemRows as unknown as Array<{
+        sale_id: string;
+        quantity: number;
+        product?: { name: string } | null;
+      }>) || []) {
+        const arr = grouped.get(it.sale_id) || [];
+        arr.push(`${it.quantity}x ${it.product?.name || 'Produk'}`);
+        grouped.set(it.sale_id, arr);
+      }
+      for (const [sid, arr] of grouped.entries()) {
+        itemsBySaleId.set(sid, arr.join(', '));
+      }
+    }
+
+    const fisikStoreRows = baseSales.map((s) => ({
+      id: `f-${s.id}`,
+      kind: 'FISIK' as const,
+      sold_at: s.sold_at,
+      items_summary: itemsBySaleId.get(s.id) || 'Penjualan Produk Toko',
+      employee_name: s.employee?.full_name || '-',
+      omzet: Number(s.total_amount || 0),
+      laba: Number(s.total_gross_profit || 0),
+      status: s.status,
+    }));
+
+    const digitalStoreRows = (
+      (digitalData as unknown as Array<{
+        id: string;
+        sold_at: string;
+        product_name: string;
+        selling_price: number;
+        gross_profit: number;
+        status: string;
+        employee?: { full_name: string } | null;
+      }>) || []
+    ).map((d) => ({
+      id: `d-${d.id}`,
+      kind: 'DIGITAL' as const,
+      sold_at: d.sold_at,
+      items_summary: d.product_name,
+      employee_name: d.employee?.full_name || '-',
+      omzet: Number(d.selling_price || 0),
+      laba: Number(d.gross_profit || 0),
+      status: d.status,
+    }));
+
+    setBranchStoreSalesRows(
+      [...fisikStoreRows, ...digitalStoreRows].sort(
+        (a, b2) => new Date(b2.sold_at).getTime() - new Date(a.sold_at).getTime()
+      )
     );
     setBranchDetailLoading(false);
   };
@@ -1059,6 +1163,12 @@ export function AdminDashboardPage() {
                     </div>
                   </div>
                   <div>
+                    <div className="text-slate-500">Cashback BKLPK</div>
+                    <div className="font-bold tabular-nums text-emerald-700">
+                      {branchDetailLoading ? '...' : formatIDR(branchCashbackBklpkTotal)}
+                    </div>
+                  </div>
+                  <div>
                     <div className="text-slate-500">Saldo Terakhir</div>
                     <div className="font-bold tabular-nums text-[#102A56]">{formatIDR(b.latest_total_balance)}</div>
                   </div>
@@ -1233,6 +1343,69 @@ export function AdminDashboardPage() {
                 </div>
               </div>
             )}
+
+            {branchStoreSalesRows.length > 0 && (() => {
+              const validStore = branchStoreSalesRows.filter((s) => s.status === 'SUCCESS');
+              const sumOmzet = validStore.reduce((acc, s) => acc + s.omzet, 0);
+              const sumLaba = validStore.reduce((acc, s) => acc + s.laba, 0);
+              return (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-[#102A56]">
+                      Rincian Transaksi Toko ({validStore.length})
+                    </h4>
+                    <div className="flex items-center gap-2 text-xs tabular-nums">
+                      <span className="text-slate-500">
+                        Omzet: <strong className="text-blue-700">{formatIDR(sumOmzet)}</strong>
+                      </span>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-slate-500">
+                        Laba: <strong className="text-[#16A34A]">+{formatIDR(sumLaba)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+                    {branchStoreSalesRows.map((st) => (
+                      <div
+                        key={st.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs ${
+                          st.status === 'REVERSED' ? 'opacity-60' : ''
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                st.kind === 'FISIK'
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : 'bg-purple-100 text-purple-700'
+                              }`}
+                            >
+                              {st.kind === 'FISIK' ? 'Fisik' : 'Digital'}
+                            </span>
+                            {st.status === 'REVERSED' && (
+                              <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                REVERSED
+                              </span>
+                            )}
+                            <span className="font-bold text-slate-900">{st.items_summary}</span>
+                          </div>
+                          <div className="text-slate-500">
+                            {formatDateTimeID(st.sold_at)} • oleh {st.employee_name}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="font-bold text-slate-900">{formatIDR(st.omzet)}</div>
+                          <div className="text-[11px] font-extrabold text-[#16A34A]">
+                            Laba +{formatIDR(st.laba)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex justify-end">
               <button
